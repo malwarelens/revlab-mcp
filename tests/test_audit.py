@@ -123,3 +123,43 @@ def test_audited_logs_error_and_reraises(tmp_path):
     (entry,) = _read_entries(tmp_path / "audit.jsonl")
     assert entry["status"] == "error"
     assert entry["error"] == "ValueError: no such sample"
+
+
+# ---------------------------------------------------------------------------
+# AuditLog.write: best-effort -- a failed write must never break a tool
+# ---------------------------------------------------------------------------
+
+def _unwritable_log(tmp_path: Path) -> AuditLog:
+    # The audit path itself is a directory, so open(path, "a") fails
+    # with IsADirectoryError -- the same OSError shape as a full disk
+    # or a lost write permission.
+    bad = tmp_path / "audit.jsonl"
+    bad.mkdir()
+    return AuditLog(bad)
+
+
+def test_audit_log_write_failure_is_silent(tmp_path):
+    log = _unwritable_log(tmp_path)
+    log.write("static_triage", '{"args": []}', "ok", 1.0)
+
+
+def test_audited_tool_still_returns_result_when_log_unwritable(tmp_path):
+    log = _unwritable_log(tmp_path)
+
+    @audited(log)
+    def tool() -> dict:
+        return {"ok": True}
+
+    assert tool() == {"ok": True}
+
+
+def test_audited_original_error_survives_unwritable_log(tmp_path):
+    log = _unwritable_log(tmp_path)
+
+    @audited(log)
+    def boom() -> None:
+        raise ValueError("no such sample")
+
+    # The tool's own error must surface, not the audit I/O failure.
+    with pytest.raises(ValueError, match="no such sample"):
+        boom()

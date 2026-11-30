@@ -70,8 +70,18 @@ class AuditLog:
             entry["result"] = result_summary
         line = json.dumps(entry, ensure_ascii=False)
         with self._lock:
-            with open(self.path, "a", encoding="utf-8") as fh:
-                fh.write(line + "\n")
+            try:
+                with open(self.path, "a", encoding="utf-8") as fh:
+                    fh.write(line + "\n")
+            except OSError:
+                # Audit logging is a side channel, never the tool call
+                # itself: a full disk, a lost permission or a replaced
+                # path used to raise out of write() and, through the
+                # audited decorator, either discard a tool's real
+                # result or mask the tool's real error with the I/O
+                # failure. Swallow it -- a missing audit line is
+                # better than a broken tool call.
+                pass
 
 
 def audited(audit_log: AuditLog) -> Callable:

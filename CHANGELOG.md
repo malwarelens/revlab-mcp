@@ -18,6 +18,17 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A failed audit-log write no longer breaks the tool call it was
+  logging** — `AuditLog.write()` opened the log file unchecked, so a
+  full disk, a lost write permission or a replaced audit path raised
+  `OSError` out of the `audited` decorator: on the success path the
+  tool's real result was discarded, and on the error path the tool's
+  real error was masked by the I/O failure. Audit logging is a side
+  channel, so the write is now best-effort (a missing audit line is
+  better than a broken tool call), mirroring how Frida event
+  persistence already behaves. Pinned by new tests in
+  `tests/test_audit.py`.
+
 - **A triage run that exits 0 but writes a bad cache now fails
   cleanly** — `run_triage` re-read its freshly written cache file
   unchecked, so a triage.py that succeeded while writing partial
