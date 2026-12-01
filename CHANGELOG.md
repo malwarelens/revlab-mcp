@@ -18,6 +18,19 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A non-numeric Frida event limit now answers with a structured
+  error instead of an unhandled exception** — `frida_get_events`
+  and `frida_events_digest` coerced `limit` / `recent` with a bare
+  `int()`, so a non-numeric value leaked `ValueError` / `TypeError`
+  out of the tool call, and `get_events` only validated the limit
+  after honouring `clear=True`, so a bad limit with `clear=True`
+  emptied the ring buffer and then crashed. Counts are now
+  validated up front by a shared `_as_count` helper (mirroring
+  `debugger/x64dbg.py::_as_int`) and refused with a named
+  `{"ok": False, "error": "invalid limit: ..."}` result, leaving
+  the buffer untouched. Pinned by new tests in
+  `tests/test_frida_events.py`.
+
 - **A failed audit-log write no longer breaks the tool call it was
   logging** — `AuditLog.write()` opened the log file unchecked, so a
   full disk, a lost write permission or a replaced audit path raised

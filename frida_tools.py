@@ -38,6 +38,24 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _as_count(value, what: str) -> int:
+    """Coerce a caller-supplied count to a non-negative int.
+
+    A non-numeric limit / recent used to leak a bare ValueError /
+    TypeError out of get_events() / events_digest() as an unhandled
+    tool error, mirroring debugger/x64dbg.py::_as_int and the size
+    check in unpack.dump_memory_region; get_events() also validated
+    the limit only after honouring clear=True, so a bad limit with
+    clear=True emptied the ring buffer and then crashed. Counts are
+    validated up front and clamped at zero, like the limit == 0 /
+    negative-limit handling already in place.
+    """
+    try:
+        return max(0, int(value))
+    except (TypeError, ValueError):
+        raise ValueError(f"invalid {what}: {value!r}") from None
+
+
 def summarize_events(events: list[dict], recent: int = 10) -> dict:
     """Group an event list by API name with counts + the latest events.
 
@@ -53,7 +71,9 @@ def summarize_events(events: list[dict], recent: int = 10) -> dict:
     surface as an unhandled tool error from frida_events_digest.
     Malformed entries are dropped and non-string names fall back to
     the event type or "unknown", mirroring how the report renderers
-    treat wrong-shaped fields; well-shaped events still group.
+    treat wrong-shaped fields; well-shaped events still group. A
+    non-numeric `recent` raises a named ValueError (see _as_count)
+    instead of leaking int()'s bare error.
     """
     events = [e for e in events if isinstance(e, dict)]
     by_api: dict[str, int] = {}
@@ -66,7 +86,7 @@ def summarize_events(events: list[dict], recent: int = 10) -> dict:
             and event_type else None
         key = api or event_type or "unknown"
         by_api[key] = by_api.get(key, 0) + 1
-    recent = max(0, int(recent))
+    recent = _as_count(recent, "recent")
     return {
         "total": len(events),
         "by_api": {k: by_api[k] for k in sorted(by_api)},
@@ -198,13 +218,20 @@ class FridaManager:
         if not FRIDA_AVAILABLE:
             return self._unavailable()
         entry = self._get(frida_session)
+        # Validate before any side effect: a bad limit used to be
+        # coerced only after clear=True had already emptied the
+        # buffer, so the events were lost and the caller still got
+        # an unhandled error.
+        try:
+            limit = _as_count(limit, "limit")
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
         events = list(entry["events"])
         if clear:
             entry["events"].clear()
         # Clamp like summarize_events does for `recent`: a bare
         # events[-limit:] slice would return *everything* for
         # limit == 0 and a shifted window for negative limits.
-        limit = max(0, int(limit))
         selected = events[-limit:] if limit else []
         return {"ok": True, "frida_session": frida_session,
                 "count": len(selected), "total_buffered": len(events),
@@ -220,7 +247,10 @@ class FridaManager:
         if not FRIDA_AVAILABLE:
             return self._unavailable()
         entry = self._get(frida_session)
-        digest = summarize_events(list(entry["events"]), recent=recent)
+        try:
+            digest = summarize_events(list(entry["events"]), recent=recent)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
         events_file = None
         if self.events_dir is not None:
             candidate = self.events_dir / f"{frida_session}.jsonl"

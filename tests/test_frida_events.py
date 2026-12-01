@@ -200,6 +200,39 @@ def test_get_events_degrades_without_frida(monkeypatch, tmp_path):
     assert result["configured"] is False
 
 
+def test_get_events_non_numeric_limit_is_structured_error(tmp_path, monkeypatch):
+    mgr = _manager_with_events(tmp_path, monkeypatch)
+    for bad in ("abc", None, [1]):
+        result = mgr.get_events("frida-1", limit=bad)
+        assert result["ok"] is False
+        assert result["error"] == f"invalid limit: {bad!r}"
+    # A numeric string still coerces, as int() did before.
+    assert mgr.get_events("frida-1", limit="2")["count"] == 2
+    assert mgr.get_events("frida-1")["total_buffered"] == 5
+
+
+def test_get_events_bad_limit_with_clear_keeps_buffer(tmp_path, monkeypatch):
+    """A bad limit must not empty the buffer and then crash: the
+    limit is validated before clear=True is honoured."""
+    mgr = _manager_with_events(tmp_path, monkeypatch)
+    result = mgr.get_events("frida-1", limit="abc", clear=True)
+    assert result["ok"] is False
+    assert result["error"] == "invalid limit: 'abc'"
+    assert mgr.get_events("frida-1")["total_buffered"] == 5
+
+
+def test_events_digest_non_numeric_recent_is_structured_error(tmp_path, monkeypatch):
+    mgr = _manager_with_events(tmp_path, monkeypatch)
+    result = mgr.events_digest("frida-1", recent="abc")
+    assert result["ok"] is False
+    assert result["error"] == "invalid recent: 'abc'"
+
+
+def test_summarize_events_non_numeric_recent_raises_named_error():
+    with pytest.raises(ValueError, match="invalid recent: 'abc'"):
+        summarize_events([], recent="abc")
+
+
 def test_record_event_survives_missing_session(tmp_path):
     """A detached event racing stop() still lands on disk."""
     mgr = FridaManager(tmp_path / "frida")
