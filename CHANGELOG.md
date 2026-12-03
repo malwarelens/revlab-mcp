@@ -31,6 +31,16 @@ and the project uses [Semantic Versioning](https://semver.org/).
   the buffer untouched. Pinned by new tests in
   `tests/test_frida_events.py`.
 
+- **A non-numeric pid on `frida_attach` now answers with a
+  structured error instead of an unhandled exception** —
+  `FridaManager.attach` coerced `pid` with a bare `int()`, so a
+  non-numeric value leaked `ValueError` / `TypeError` out of the
+  tool call. The pid is now validated up front (mirroring the
+  `pe_sieve_scan` pid check) and refused with a named
+  `{"ok": False, "error": "invalid pid: ..."}` result before the
+  device is touched; a numeric string still coerces. Pinned by new
+  tests in `tests/test_frida_events.py`.
+
 - **A failed audit-log write no longer breaks the tool call it was
   logging** — `AuditLog.write()` opened the log file unchecked, so a
   full disk, a lost write permission or a replaced audit path raised

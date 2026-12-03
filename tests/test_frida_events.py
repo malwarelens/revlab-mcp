@@ -240,3 +240,54 @@ def test_record_event_survives_missing_session(tmp_path):
     lines = (tmp_path / "frida" / "frida-9.jsonl").read_text(
         encoding="utf-8").strip().splitlines()
     assert len(lines) == 1
+
+
+class _FakeFridaSession:
+    def on(self, _event, _handler):
+        pass
+
+
+class _FakeFridaDevice:
+    def __init__(self):
+        self.attached = []
+
+    def attach(self, pid):
+        self.attached.append(pid)
+        return _FakeFridaSession()
+
+
+class _FakeFrida:
+    def __init__(self):
+        self.device = _FakeFridaDevice()
+
+    def get_local_device(self):
+        return self.device
+
+
+def _manager_with_fake_frida(monkeypatch):
+    fake = _FakeFrida()
+    monkeypatch.setattr(frida_tools, "FRIDA_AVAILABLE", True)
+    monkeypatch.setattr(frida_tools, "frida", fake)
+    return FridaManager(), fake
+
+
+def test_attach_non_numeric_pid_is_structured_error(monkeypatch):
+    # A non-numeric pid used to leak int()'s bare ValueError out of
+    # frida_attach as an unhandled tool error; it must now answer
+    # with a structured error and never reach the device.
+    mgr, fake = _manager_with_fake_frida(monkeypatch)
+    for bad in ("abc", None, [1]):
+        result = mgr.attach(bad)
+        assert result["ok"] is False
+        assert result["error"] == f"invalid pid: {bad!r}"
+    assert fake.device.attached == []
+
+
+def test_attach_coerces_numeric_string_pid(monkeypatch):
+    # A numeric string still coerces, as int() did before.
+    mgr, fake = _manager_with_fake_frida(monkeypatch)
+    result = mgr.attach("1234")
+    assert result["ok"] is True
+    assert result["pid"] == 1234
+    assert result["frida_session"] == "frida-1"
+    assert fake.device.attached == [1234]

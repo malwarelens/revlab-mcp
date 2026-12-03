@@ -141,9 +141,20 @@ class FridaManager:
     def attach(self, pid: int) -> dict:
         if not FRIDA_AVAILABLE:
             return self._unavailable()
-        session = frida.get_local_device().attach(int(pid))
-        key = self._register(session, pid=int(pid), target=f"pid:{pid}", spawned=False)
-        return {"ok": True, "frida_session": key, "pid": int(pid)}
+        try:
+            pid = int(pid)
+        except (TypeError, ValueError):
+            # A non-numeric pid used to leak int()'s bare ValueError
+            # out of frida_attach as an unhandled tool error -- the
+            # same failure shape pe_sieve_scan already guards for
+            # its pid (see unpack.py) and _as_count guards for the
+            # Frida event limits above. Validate before attaching:
+            # a value that can never be a pid must not reach the
+            # device.
+            return {"ok": False, "error": f"invalid pid: {pid!r}"}
+        session = frida.get_local_device().attach(pid)
+        key = self._register(session, pid=pid, target=f"pid:{pid}", spawned=False)
+        return {"ok": True, "frida_session": key, "pid": pid}
 
     def _register(self, session, pid: int, target: str, spawned: bool) -> str:
         key = f"frida-{next(self._counter)}"
