@@ -250,6 +250,11 @@ class _FakeFridaSession:
 class _FakeFridaDevice:
     def __init__(self):
         self.attached = []
+        self.spawned = []
+
+    def spawn(self, argv):
+        self.spawned.append(argv)
+        return 1234
 
     def attach(self, pid):
         self.attached.append(pid)
@@ -291,3 +296,44 @@ def test_attach_coerces_numeric_string_pid(monkeypatch):
     assert result["pid"] == 1234
     assert result["frida_session"] == "frida-1"
     assert fake.device.attached == [1234]
+
+
+def test_spawn_wrong_shaped_argv_is_structured_error(monkeypatch):
+    # A string argv used to be split into single characters by
+    # list(argv) and spawned as garbage arguments while the tool
+    # still reported ok; a non-iterable argv leaked TypeError out
+    # of the tool; a non-string item was passed through to frida.
+    # All three must now answer with a structured error and never
+    # reach the device.
+    mgr, fake = _manager_with_fake_frida(monkeypatch)
+    for bad in ("--flag value", 123, ["--ok", 42], {"a": 1}):
+        result = mgr.spawn(r"C:\test.exe", argv=bad)
+        assert result["ok"] is False
+        assert result["error"] == f"invalid argv: {bad!r}"
+    assert fake.device.spawned == []
+
+
+def test_spawn_wrong_shaped_program_is_structured_error(monkeypatch):
+    # A non-string or empty program must not reach device.spawn().
+    mgr, fake = _manager_with_fake_frida(monkeypatch)
+    for bad in (None, 123, ""):
+        result = mgr.spawn(bad)
+        assert result["ok"] is False
+        assert result["error"] == f"invalid program: {bad!r}"
+    assert fake.device.spawned == []
+
+
+def test_spawn_accepts_valid_argv(monkeypatch):
+    # A list of strings still spawns verbatim, and argv=None still
+    # spawns with no arguments.
+    mgr, fake = _manager_with_fake_frida(monkeypatch)
+    result = mgr.spawn(r"C:\test.exe", argv=["--flag", "value"])
+    assert result["ok"] is True
+    assert result["pid"] == 1234
+    assert result["frida_session"] == "frida-1"
+    result = mgr.spawn(r"C:\test.exe")
+    assert result["ok"] is True
+    assert fake.device.spawned == [
+        [r"C:\test.exe", "--flag", "value"],
+        [r"C:\test.exe"],
+    ]

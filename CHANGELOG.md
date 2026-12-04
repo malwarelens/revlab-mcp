@@ -18,6 +18,20 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A wrong-shaped `frida_spawn` argument now answers with a
+  structured error instead of spawning garbage or crashing** —
+  `FridaManager.spawn` passed `argv` to `device.spawn()` via
+  `list(argv)`, so a string `argv` was split into single characters
+  and spawned as garbage arguments while the tool still reported
+  `ok`, a non-iterable `argv` leaked `TypeError` out of the tool,
+  and a non-string item in the list was passed through to frida.
+  The program and `argv` are now validated up front (a non-empty
+  string program; `None` or a list / tuple of strings), mirroring
+  the pid check in `attach`, and refused with a named
+  `{"ok": False, "error": "invalid argv: ..."}` result before the
+  device is touched. Pinned by new tests in
+  `tests/test_frida_events.py`.
+
 - **A non-numeric Frida event limit now answers with a structured
   error instead of an unhandled exception** — `frida_get_events`
   and `frida_events_digest` coerced `limit` / `recent` with a bare

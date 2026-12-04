@@ -124,6 +124,20 @@ class FridaManager:
     def spawn(self, program: str, argv: list[str] | None = None) -> dict:
         if not FRIDA_AVAILABLE:
             return self._unavailable()
+        # A wrong-shaped program / argv used to reach device.spawn()
+        # unchecked: a string argv was split into single characters
+        # by list(argv) and spawned as garbage arguments while the
+        # tool still reported ok, a non-iterable argv leaked
+        # TypeError out of the tool, and a non-string argv item was
+        # passed through to frida. Validate before spawning, mirroring
+        # the pid check in attach(): a value that can never be a valid
+        # spawn argument must not reach the device.
+        if not isinstance(program, str) or not program:
+            return {"ok": False, "error": f"invalid program: {program!r}"}
+        if argv is not None and (
+                not isinstance(argv, (list, tuple))
+                or not all(isinstance(a, str) for a in argv)):
+            return {"ok": False, "error": f"invalid argv: {argv!r}"}
         device = frida.get_local_device()
         pid = device.spawn([program] + list(argv or []))
         session = device.attach(pid)
