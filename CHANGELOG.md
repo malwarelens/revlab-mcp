@@ -18,6 +18,20 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Bridge adapter answers non-string `path` / `arguments` / `cwd`
+  on `/session/start` and a non-string `command` on `/cmd` with a
+  400, not a 500** — a non-string `path` crashed `.strip()` and
+  leaked through `_dispatch`'s last-resort guard as a 500
+  "internal bridge error", a non-string `arguments` / `cwd` reached
+  the real x64dbg client (which expects strings), and a non-string
+  `command` crashed inside `cmd_sync()`, even though the fault is
+  the caller's in all four cases. All four are now refused up front
+  with a named `BridgeError(400)` (`invalid path:` /
+  `invalid arguments:` / `invalid cwd:` / `invalid command:`),
+  mirroring the `location` check in `set_breakpoint`, and before a
+  debugger is spawned for a request that can never succeed. Pinned
+  by new tests in `bridge_adapter/tests/test_adapter.py`.
+
 - **A wrong-shaped `frida_spawn` argument now answers with a
   structured error instead of spawning garbage or crashing** —
   `FridaManager.spawn` passed `argv` to `device.spawn()` via

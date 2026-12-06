@@ -284,10 +284,28 @@ class SessionManager:
                 raise BridgeError(
                     409, "a debug session is already active on this "
                          f"bridge: {self.session.session_id}; stop it first")
-            path = (req.get("path") or "").strip()
+            path = req.get("path") or ""
+            if path and not isinstance(path, str):
+                # A non-string path (a number, a list, ...) used to
+                # crash .strip() below and leak through _dispatch's
+                # last-resort guard as a 500 'internal bridge error',
+                # even though the fault is the caller's -- the same
+                # failure shape the location check in set_breakpoint
+                # already guards for. Refuse it with a named 400
+                # before a debugger is spawned for a request that
+                # can never succeed.
+                raise BridgeError(400, f"invalid path: {path!r}")
+            path = path.strip()
             pid = req.get("pid")
             arguments = req.get("arguments") or ""
+            if arguments and not isinstance(arguments, str):
+                # Same shape as path above: a non-string value used
+                # to reach load_executable / start_session, where the
+                # real client fails on it with a confusing error.
+                raise BridgeError(400, f"invalid arguments: {arguments!r}")
             cwd = req.get("cwd") or ""
+            if cwd and not isinstance(cwd, str):
+                raise BridgeError(400, f"invalid cwd: {cwd!r}")
             if not path and pid is None:
                 raise BridgeError(400, "either 'path' or 'pid' is required")
             if path and pid is not None:
@@ -415,6 +433,13 @@ class SessionManager:
             command = req.get("command") or ""
             if not command:
                 raise BridgeError(400, "missing 'command'")
+            if not isinstance(command, str):
+                # A non-string command used to reach cmd_sync() and
+                # crash there (the client does string operations on
+                # it), leaking through _dispatch's last-resort guard
+                # as a 500 'internal bridge error' -- same failure
+                # shape as the start_session path check above.
+                raise BridgeError(400, f"invalid command: {command!r}")
             # cmd_sync returns only a bool in x64dbg-automate; the
             # textual result of a command lives in the debugger log,
             # which the plugin captures. Diff the log around the call.

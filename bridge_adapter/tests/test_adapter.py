@@ -311,6 +311,43 @@ def test_start_with_non_numeric_pid_is_400_without_attaching(remote_bridge):
     assert fake.attach_calls == []
 
 
+def test_start_with_non_string_fields_is_400_without_spawning(bridge):
+    client, fake = bridge
+    # A non-string path / arguments / cwd is a client error, and it
+    # must be refused before a debugger is spawned for a request that
+    # can never succeed: previously a non-string path crashed
+    # .strip() and leaked through _dispatch as a 500 'internal bridge
+    # error', and a non-string arguments / cwd reached the real
+    # client, which fails on it with a confusing error.
+    cases = [
+        ({"path": 123}, "invalid path"),
+        ({"path": ["x"]}, "invalid path"),
+        ({"path": SAMPLE, "arguments": ["--x"]}, "invalid arguments"),
+        ({"path": SAMPLE, "arguments": 7}, "invalid arguments"),
+        ({"path": SAMPLE, "cwd": 42}, "invalid cwd"),
+    ]
+    for body, message in cases:
+        resp = client.post("/session/start", body)
+        assert resp.status == 400, (body, resp.payload)
+        assert message in resp.payload["error"], resp.payload
+        assert "internal bridge error" not in resp.payload["error"]
+    assert fake.debugging is False
+    assert fake.terminate_calls == 0
+
+
+def test_command_with_non_string_command_is_400(started):
+    client, fake, sid, _ = started
+    # A non-string command used to reach cmd_sync() and crash there
+    # (the client does string operations on it), leaking through
+    # _dispatch as a 500 'internal bridge error'.
+    for command in (123, ["bp"]):
+        resp = client.post("/cmd", {"session_id": sid, "command": command})
+        assert resp.status == 400, (command, resp.payload)
+        assert "invalid command" in resp.payload["error"], resp.payload
+        assert "internal bridge error" not in resp.payload["error"]
+    assert fake.cmd_history == []
+
+
 def test_control_run_with_bad_wait_timeout_is_400_without_resuming(started):
     client, fake, sid, _ = started
     # A non-numeric wait_stop_timeout must be refused before the
