@@ -190,6 +190,19 @@ def test_delete_missing_breakpoint_is_404(started):
     assert resp.status == 404
 
 
+def test_delete_non_string_location_is_400(started):
+    client, _fake, sid, _ = started
+    # DELETE is the one breakpoint endpoint that took a `location`
+    # without the isinstance check set_breakpoint already has: a
+    # non-string location used to reach clear_breakpoint() and come
+    # back as a misleading 404 'breakpoint not found'.
+    for bad in (["x"], 123, {"a": 1}):
+        resp = client.delete("/breakpoints",
+                             {"session_id": sid, "location": bad})
+        assert resp.status == 400
+        assert "invalid location" in resp.payload["error"]
+
+
 # -------------------------------------------------------------- inspection
 
 def test_registers_shape(started):

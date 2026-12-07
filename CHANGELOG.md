@@ -32,6 +32,17 @@ and the project uses [Semantic Versioning](https://semver.org/).
   debugger is spawned for a request that can never succeed. Pinned
   by new tests in `bridge_adapter/tests/test_adapter.py`.
 
+- **Deleting a breakpoint by a non-string `location` now answers
+  400, not a misleading 404** — `DELETE /breakpoints` was the one
+  breakpoint endpoint that took a `location` without the
+  `isinstance(str)` check `set_breakpoint` already has, so a
+  list / number / object `location` reached `clear_breakpoint()`
+  and came back as 404 \"breakpoint not found\", as if the caller
+  had named a breakpoint that does not exist. It is now refused up
+  front with a named `BridgeError(400)` (`invalid location:`),
+  before the client is touched. Pinned by a new test in
+  `bridge_adapter/tests/test_adapter.py`.
+
 - **A wrong-shaped `frida_spawn` argument now answers with a
   structured error instead of spawning garbage or crashing** —
   `FridaManager.spawn` passed `argv` to `device.spawn()` via

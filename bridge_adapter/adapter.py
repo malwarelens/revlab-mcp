@@ -542,6 +542,15 @@ class SessionManager:
                 addr = _parse_address(address)
                 ok = client.clear_breakpoint(addr)
             elif location:
+                if not isinstance(location, str):
+                    # Same shape as set_breakpoint's location check:
+                    # a non-string location used to reach
+                    # clear_breakpoint() and come back as a misleading
+                    # 404 'breakpoint not found' (against the real
+                    # client it is handed to string handling), even
+                    # though the fault is the caller's. Refuse it
+                    # with a named 400 before the client is touched.
+                    raise BridgeError(400, f"invalid location: {location!r}")
                 addr = None
                 for known_addr, known_loc in sess.bp_registry.items():
                     if known_loc == location:
