@@ -111,6 +111,16 @@ class X64dbgBackend(DebuggerBackend):
 
     # -- breakpoints ------------------------------------------------------
     def set_breakpoint(self, location: str) -> dict:
+        if not isinstance(location, str):
+            # The `"!" in location` check below raises a bare TypeError
+            # for a non-string location (an int / None / float is not
+            # iterable), which the server's guard() does not catch
+            # (only DebuggerError), so debug_set_breakpoint surfaced
+            # an unhandled tool error -- the same failure shape the
+            # bridge adapter already guards for its location on
+            # /breakpoints. Refuse it up front with a named
+            # DebuggerError before the bridge is touched.
+            raise DebuggerError(f"invalid location: {location!r}")
         payload = {"session_id": self._session()}
         if "!" in location:  # module!symbol form
             payload["location"] = location
@@ -123,6 +133,12 @@ class X64dbgBackend(DebuggerBackend):
                              params={"session_id": self._session()})
 
     def delete_breakpoint(self, location: str) -> dict:
+        if not isinstance(location, str):
+            # Same shape as set_breakpoint above: a non-string location
+            # used to crash the `"!" in location` check with a bare
+            # TypeError, which guard() does not catch, instead of the
+            # structured {"ok": False, ...} result.
+            raise DebuggerError(f"invalid location: {location!r}")
         payload = {"session_id": self._session()}
         if "!" in location:
             payload["location"] = location

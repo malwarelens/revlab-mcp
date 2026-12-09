@@ -14,7 +14,11 @@ The same holds for the backend's numeric arguments: read_memory /
 disassemble / attach coerced size / count / pid with a bare int(),
 so a non-numeric value raised ValueError -- which guard() does not
 catch -- instead of the structured error. Those are DebuggerError
-now, as is a non-positive disassemble count.
+now, as is a non-positive disassemble count. And a non-string
+breakpoint location crashed the `"!" in location` check in
+set_breakpoint / delete_breakpoint with a bare TypeError, which
+guard() also does not catch; that is a DebuggerError now too,
+refused before the bridge is touched.
 """
 
 from __future__ import annotations
@@ -126,3 +130,26 @@ def test_malformed_numeric_arguments_are_debugger_error(bad_number):
     for bad_count in (0, -4):
         with pytest.raises(DebuggerError):
             backend.disassemble("0x140001000", bad_count)
+
+
+@pytest.mark.parametrize("bad_location", [123, 4.5, None, ["0x140001000"]])
+def test_non_string_breakpoint_location_is_debugger_error(bad_location):
+    """A non-string breakpoint location crashed set_breakpoint /
+    delete_breakpoint on `"!" in location` with a bare TypeError --
+    which the server's guard() does not catch (only DebuggerError) --
+    surfacing as an unhandled tool error from debug_set_breakpoint /
+    debug_delete_breakpoint instead of the structured
+    {"ok": False, ...} result. It is now a DebuggerError, refused
+    before the bridge is touched (the handler raises if any request
+    arrives after launch); the bridge adapter already guards the
+    same shape on its side of /breakpoints.
+    """
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError(
+            "a bad location must be refused before the bridge is touched")
+
+    backend = _launched(handler)
+    with pytest.raises(DebuggerError, match="invalid location"):
+        backend.set_breakpoint(bad_location)
+    with pytest.raises(DebuggerError, match="invalid location"):
+        backend.delete_breakpoint(bad_location)

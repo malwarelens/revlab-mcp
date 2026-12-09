@@ -18,6 +18,20 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A non-string breakpoint `location` on the client side now
+  answers with a structured error instead of crashing** — the
+  `X64dbgBackend.set_breakpoint` / `delete_breakpoint` methods ran
+  the `"!" in location` check with no type guard, so an int / float
+  / `None` / list `location` crashed with a bare `TypeError`,
+  which the server's `guard()` does not catch (only
+  `DebuggerError`), surfacing as an unhandled tool error from
+  `debug_set_breakpoint` / `debug_delete_breakpoint`. Both methods
+  now refuse a non-string `location` up front with a named
+  `DebuggerError` (`invalid location:`), before the bridge is
+  touched, mirroring the `location` check the bridge adapter
+  already has on its side of `/breakpoints`. Pinned by new tests
+  in `tests/test_bridge_responses.py`.
+
 - **Bridge adapter answers non-string `path` / `arguments` / `cwd`
   on `/session/start` and a non-string `command` on `/cmd` with a
   400, not a 500** — a non-string `path` crashed `.strip()` and
