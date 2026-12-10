@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 import make_samples  # noqa: E402
 from config import load_config  # noqa: E402
 from debugger.base import DebuggerError, parse_address  # noqa: E402
-from samples import SampleStore  # noqa: E402
+from samples import SampleStore, is_valid_sample_id  # noqa: E402
 from sessions import SessionManager  # noqa: E402
 from unpack import carve_pe  # noqa: E402
 
@@ -92,6 +92,20 @@ def test_sample_id_traversal_rejected(tmp_path):
     store = SampleStore(tmp_path / "store")
     for bad in ("../../etc/passwd", "..%2f..%2fetc", "a" * 63, "Z" * 64,
                 "", "../" + "a" * 60):
+        with pytest.raises(ValueError):
+            store.get_info(bad)
+        with pytest.raises(ValueError):
+            store.stored_path(bad)
+
+
+def test_sample_id_non_string_rejected(tmp_path):
+    # A non-string id used to crash is_valid_sample_id() with a bare
+    # TypeError from re.match, while a wrong-shaped string id answers
+    # with the named ValueError -- every wrong-shaped id must take
+    # the same ValueError path.
+    store = SampleStore(tmp_path / "store")
+    for bad in (123, 12.5, ["a" * 64], {"id": "a" * 64}, b"a" * 64, None):
+        assert not is_valid_sample_id(bad)
         with pytest.raises(ValueError):
             store.get_info(bad)
         with pytest.raises(ValueError):

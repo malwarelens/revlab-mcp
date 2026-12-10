@@ -18,6 +18,17 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A non-string sample id now answers with the named ValueError
+  instead of crashing** — `is_valid_sample_id()` passed the id
+  straight to `_SAMPLE_ID_RE.match`, so an int / float / list /
+  dict / bytes id crashed with a bare `TypeError`, while a
+  wrong-shaped string id answers with the named `ValueError`
+  (`invalid sample id ...`) from `get_info()` / `stored_path()`.
+  Non-strings are now refused up front, so every wrong-shaped id
+  takes the same `ValueError` path, mirroring the `location` check
+  `set_breakpoint` already has. Pinned by a new test in
+  `tests/test_units.py`.
+
 - **A non-string breakpoint `location` on the client side now
   answers with a structured error instead of crashing** — the
   `X64dbgBackend.set_breakpoint` / `delete_breakpoint` methods ran

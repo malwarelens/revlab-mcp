@@ -30,7 +30,16 @@ _UNSAFE_NAME_CHARS = re.compile(r"[^A-Za-z0-9._-]+")
 
 
 def is_valid_sample_id(sample_id: str) -> bool:
-    return bool(_SAMPLE_ID_RE.match(sample_id or ""))
+    # A non-string id (an int / list / dict / bytes from a malformed
+    # tool call) used to crash _SAMPLE_ID_RE.match with a bare
+    # TypeError, while a wrong-shaped string id answers with the
+    # named ValueError get_info() raises -- the same failure shape
+    # set_breakpoint already guards for its location. Refuse
+    # non-strings up front so every wrong-shaped id takes the same
+    # ValueError path.
+    if not isinstance(sample_id, str):
+        return False
+    return bool(_SAMPLE_ID_RE.match(sample_id))
 
 
 def _sanitise_name(name: str) -> str:
