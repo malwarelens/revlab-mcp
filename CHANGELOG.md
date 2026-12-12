@@ -18,6 +18,18 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A non-string analysis session id now answers with the named
+  ValueError instead of crashing** — `SessionManager.get()` /
+  `_update()` passed the id straight to the sessions dict, so an
+  unhashable list / dict id crashed with a bare `TypeError`, while
+  an unknown string id answers with the named `ValueError`
+  (`unknown analysis session ...`) — the only error
+  `server._check_analysis_session()` catches before a launch /
+  attach / spawn. Non-strings are now refused up front, so every
+  wrong-shaped id takes the same `ValueError` path, mirroring
+  `is_valid_sample_id()`. Pinned by a new test in
+  `tests/test_config_sessions.py`.
+
 - **A non-string sample id now answers with the named ValueError
   instead of crashing** — `is_valid_sample_id()` passed the id
   straight to `_SAMPLE_ID_RE.match`, so an int / float / list /

@@ -201,6 +201,26 @@ def test_session_unknown_id_rejected_everywhere(tmp_path):
             call()
 
 
+@pytest.mark.parametrize("bad_id", [123, 1.5, None, ["x"], {"x": 1}, b"x"])
+def test_session_non_string_id_rejected_everywhere(tmp_path, bad_id):
+    # A list / dict id is unhashable and used to crash the dict
+    # lookup in get() / _update() with a bare TypeError, while an
+    # unknown string id answers with the named ValueError (the only
+    # error server._check_analysis_session catches). Every entry
+    # point must take the ValueError path.
+    mgr = SessionManager(tmp_path / "sessions.json")
+    mgr.create()
+    for call in (
+        lambda: mgr.get(bad_id),
+        lambda: mgr.attach_debugger(bad_id, "bridge-1"),
+        lambda: mgr.attach_frida(bad_id, "frida-1"),
+        lambda: mgr.add_note(bad_id, "hello"),
+        lambda: mgr.close(bad_id),
+    ):
+        with pytest.raises(ValueError, match="unknown analysis session"):
+            call()
+
+
 def test_session_corrupt_state_file_recovers_empty(tmp_path):
     state = tmp_path / "sessions.json"
     state.write_text("{not json", encoding="utf-8")

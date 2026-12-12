@@ -78,6 +78,15 @@ class SessionManager:
         return dict(session)
 
     def get(self, session_id: str) -> dict:
+        # A non-string id (a list / dict from a malformed tool call)
+        # is unhashable and used to crash the dict lookup with a bare
+        # TypeError, while an unknown string id answers with the
+        # named ValueError below -- which is also the only error
+        # server._check_analysis_session() catches. Refuse
+        # non-strings up front so every wrong-shaped id takes the
+        # same ValueError path, mirroring is_valid_sample_id().
+        if not isinstance(session_id, str):
+            raise ValueError(f"unknown analysis session: {session_id!r}")
         with self._lock:
             session = self._sessions.get(session_id)
         if session is None:
@@ -89,6 +98,8 @@ class SessionManager:
             return [dict(s) for s in self._sessions.values()]
 
     def _update(self, session_id: str, mutate) -> dict:
+        if not isinstance(session_id, str):  # see get()
+            raise ValueError(f"unknown analysis session: {session_id!r}")
         with self._lock:
             session = self._sessions.get(session_id)
             if session is None:
