@@ -18,6 +18,17 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A non-path `source_path` on sample registration now answers
+  with the named ValueError instead of crashing** —
+  `SampleStore.register()` passed the source straight to `Path()`,
+  so an int / float / `None` / list / dict / bytes source crashed
+  with a bare `TypeError`, while a missing file or a directory
+  answers with the named `ValueError` (`source is not an existing
+  file on the analysis host`). Non-paths are now refused up front,
+  so every wrong-shaped source takes the same `ValueError` path,
+  mirroring `is_valid_sample_id()`; a real `Path` stays accepted.
+  Pinned by new tests in `tests/test_units.py`.
+
 - **A non-string analysis session id now answers with the named
   ValueError instead of crashing** — `SessionManager.get()` /
   `_update()` passed the id straight to the sessions dict, so an

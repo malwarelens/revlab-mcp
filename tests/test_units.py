@@ -88,6 +88,19 @@ def test_register_rejects_missing_and_directory(tmp_path):
         store.register(str(tmp_path))
 
 
+@pytest.mark.parametrize(
+    "bad_source", [123, 12.5, None, ["x.bin"], {"path": "x.bin"}, b"x.bin"])
+def test_register_non_path_source_rejected(tmp_path, bad_source):
+    # A non-path source used to crash Path() with a bare TypeError,
+    # while a missing file / directory answers with the named
+    # ValueError -- every wrong-shaped source must take the same
+    # ValueError path, and nothing may be registered.
+    store = SampleStore(tmp_path / "store")
+    with pytest.raises(ValueError, match="not an existing file"):
+        store.register(bad_source)
+    assert store.list_samples() == []
+
+
 def test_sample_id_traversal_rejected(tmp_path):
     store = SampleStore(tmp_path / "store")
     for bad in ("../../etc/passwd", "..%2f..%2fetc", "a" * 63, "Z" * 64,

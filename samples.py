@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import threading
@@ -98,6 +99,16 @@ class SampleStore:
         the operator / agent in the tool call). The file is stored under
         its SHA-256; only metadata is returned.
         """
+        # A non-path source (an int / list / dict / bytes / None from
+        # a malformed tool call) used to crash Path() with a bare
+        # TypeError, while a missing file or a directory answers with
+        # the named ValueError below. Refuse non-paths up front so
+        # every wrong-shaped source takes the same ValueError path,
+        # mirroring is_valid_sample_id(); a real Path stays accepted.
+        if not isinstance(source_path, (str, os.PathLike)):
+            raise ValueError(
+                "source is not an existing file on the analysis host: "
+                f"{source_path!r}")
         src = Path(source_path).expanduser()
         if not src.is_file():
             raise ValueError(f"source is not an existing file on the analysis host: {source_path}")
