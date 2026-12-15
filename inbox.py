@@ -13,6 +13,7 @@ the source remains in place.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 ENV_VAR = "RELAB_INBOX_DIR"
@@ -28,6 +29,15 @@ def scan_inbox(store, inbox_dir) -> dict:
         return {"ok": False, "configured": False,
                 "error": f"no sample inbox configured; set {ENV_VAR} on "
                          "the analysis host to a drop directory"}
+    # A non-path inbox_dir (an int / list / dict / bytes from a
+    # malformed call) used to crash Path() with a bare TypeError,
+    # while a missing directory answers with the structured
+    # envelope below. Refuse non-paths up front so every
+    # wrong-shaped directory takes the same envelope path,
+    # mirroring SampleStore.register(); str and Path stay accepted.
+    if not isinstance(inbox_dir, (str, os.PathLike)):
+        return {"ok": False, "configured": True,
+                "error": f"invalid inbox directory: {inbox_dir!r}"}
     root = Path(inbox_dir)
     if not root.is_dir():
         return {"ok": False, "configured": True,

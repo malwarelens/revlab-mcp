@@ -18,6 +18,17 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A non-path inbox directory now answers with the structured
+  envelope instead of crashing** — `scan_inbox()` passed
+  `inbox_dir` straight to `Path()`, so an int / float / list /
+  dict / bytes directory crashed with a bare `TypeError`, while
+  an unconfigured or missing directory answers with the
+  `{"ok": False, ...}` envelope. Non-paths are now refused up
+  front with `invalid inbox directory: ...`, so every
+  wrong-shaped directory takes the same envelope path, mirroring
+  `SampleStore.register()`; `str` and `Path` stay accepted.
+  Pinned by new tests in `tests/test_inbox.py`.
+
 - **A non-path `source_path` on sample registration now answers
   with the named ValueError instead of crashing** —
   `SampleStore.register()` passed the source straight to `Path()`,

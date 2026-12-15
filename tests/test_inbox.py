@@ -39,6 +39,20 @@ def test_scan_inbox_missing_directory(store, tmp_path):
     assert result["configured"] is True
 
 
+@pytest.mark.parametrize(
+    "bad_dir", [123, 12.5, ["/tmp/inbox"], {"dir": "/tmp/inbox"}, b"/tmp/inbox"])
+def test_scan_inbox_non_path_directory(store, bad_dir):
+    # A non-path inbox_dir used to crash Path() with a bare
+    # TypeError, while a missing directory answers with the
+    # structured envelope -- every wrong-shaped directory must
+    # take the same envelope path, and nothing may be registered.
+    result = inbox_mod.scan_inbox(store, bad_dir)
+    assert result["ok"] is False
+    assert result["configured"] is True
+    assert "invalid inbox directory" in result["error"]
+    assert store.list_samples() == []
+
+
 def test_scan_inbox_new_existing_failed(store, tmp_path):
     box = tmp_path / "inbox"
     box.mkdir()
