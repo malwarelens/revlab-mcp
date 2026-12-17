@@ -206,6 +206,14 @@ class FridaManager:
                     pass  # persistence is best-effort; never break a hook
 
     def _get(self, key: str) -> dict:
+        # A non-string session id (a list / dict from a malformed
+        # tool call) is unhashable and used to crash the dict lookup
+        # with a bare TypeError, while an unknown string id answers
+        # with the named ValueError below. Refuse non-strings up
+        # front so every wrong-shaped id takes the same ValueError
+        # path, mirroring SessionManager.get() in sessions.py.
+        if not isinstance(key, str):
+            raise ValueError(f"unknown frida session: {key!r}")
         entry = self._sessions.get(key)
         if entry is None:
             raise ValueError(f"unknown frida session: {key}")

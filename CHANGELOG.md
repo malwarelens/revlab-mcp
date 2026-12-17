@@ -18,6 +18,17 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A non-string Frida session id now answers with the named
+  ValueError instead of crashing** — `FridaManager._get()` passed
+  the id straight to the sessions dict, so an unhashable list /
+  dict id crashed with a bare `TypeError` from `frida_resume` /
+  `frida_load_script` / `frida_get_events` / `frida_events_digest`,
+  while an unknown string id answers with the named `ValueError`
+  (`unknown frida session ...`). Non-strings are now refused up
+  front, so every wrong-shaped id takes the same `ValueError`
+  path, mirroring `SessionManager.get()`. Pinned by a new test in
+  `tests/test_frida_events.py`.
+
 - **A non-path inbox directory now answers with the structured
   envelope instead of crashing** — `scan_inbox()` passed
   `inbox_dir` straight to `Path()`, so an int / float / list /
