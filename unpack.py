@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import struct
 import subprocess
 from datetime import datetime, timezone
@@ -94,6 +95,15 @@ def carve_pe_from_file(file_path: str, artifacts_dir: Path) -> dict:
     """Tool-facing wrapper: carve PEs from a file that already lives in
     the artifacts directory (e.g. a memory dump produced by this server).
     The path is jailed to the artifacts directory."""
+    # A non-path file_path (an int / list / dict / bytes / None from
+    # a malformed tool call) used to crash Path() with a bare
+    # TypeError, while a path outside the jail or a missing file
+    # answers with the named ValueError below. Refuse non-paths up
+    # front so every wrong-shaped source takes the same ValueError
+    # path, mirroring SampleStore.register(); a real Path stays
+    # accepted.
+    if not isinstance(file_path, (str, os.PathLike)):
+        raise ValueError(f"file not found in artifacts: {file_path!r}")
     artifacts_root = Path(artifacts_dir).resolve()
     target = Path(file_path).resolve()
     if target != artifacts_root and artifacts_root not in target.parents:

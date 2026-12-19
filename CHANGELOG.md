@@ -18,6 +18,17 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A non-path `file_path` on PE carving now answers with the
+  named ValueError instead of crashing** — `carve_pe_from_file()`
+  passed the source straight to `Path()`, so an int / float /
+  `None` / list / dict / bytes path crashed with a bare
+  `TypeError`, while a path outside the artifacts jail or a
+  missing file answers with the named `ValueError`. Non-paths are
+  now refused up front, so every wrong-shaped source takes the
+  same `ValueError` path, mirroring `SampleStore.register()`; a
+  real `Path` stays accepted. Pinned by a new test in
+  `tests/test_unpack.py`.
+
 - **A non-string Frida session id now answers with the named
   ValueError instead of crashing** — `FridaManager._get()` passed
   the id straight to the sessions dict, so an unhashable list /

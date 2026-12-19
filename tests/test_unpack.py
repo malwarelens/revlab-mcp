@@ -77,6 +77,20 @@ def test_carve_from_file_rejects_outside_artifacts(tmp_path):
         carve_pe_from_file(str(artifacts / ".." / "outside.bin"), artifacts)
 
 
+@pytest.mark.parametrize(
+    "bad_path", [123, 12.5, None, ["/tmp/dump.bin"], {"path": "/tmp/dump.bin"},
+                 b"/tmp/dump.bin"])
+def test_carve_from_file_non_path_source(tmp_path, bad_path):
+    # A non-path file_path used to crash Path() with a bare
+    # TypeError, while a path outside the jail or a missing file
+    # answers with the named ValueError -- every wrong-shaped
+    # source must take the same ValueError path.
+    artifacts = tmp_path / "artifacts"
+    artifacts.mkdir()
+    with pytest.raises(ValueError, match="file not found in artifacts"):
+        carve_pe_from_file(bad_path, artifacts)
+
+
 def test_carve_from_file_missing_inside_artifacts(tmp_path):
     artifacts = tmp_path / "artifacts"
     artifacts.mkdir()
