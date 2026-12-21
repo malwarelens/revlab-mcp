@@ -294,6 +294,14 @@ class FridaManager:
     def stop(self, frida_session: str) -> dict:
         if not FRIDA_AVAILABLE:
             return self._unavailable()
+        # stop() resolves the session with dict.pop() instead of
+        # _get(), so it missed the non-string guard there: an
+        # unhashable list / dict id crashed pop() with a bare
+        # TypeError instead of the named ValueError an unknown
+        # string id gets below. Refuse non-strings up front, before
+        # any live session is touched.
+        if not isinstance(frida_session, str):
+            raise ValueError(f"unknown frida session: {frida_session!r}")
         with self._lock:
             entry = self._sessions.pop(frida_session, None)
         if entry is None:

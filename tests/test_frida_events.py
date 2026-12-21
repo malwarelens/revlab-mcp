@@ -197,13 +197,15 @@ def test_non_string_session_id_raises_named_value_error(tmp_path, monkeypatch):
     # dict lookup with a bare TypeError, while an unknown string id
     # raises the named ValueError. Every entry point that resolves
     # the session through _get() must take the ValueError path, and
-    # the real session must survive the malformed calls untouched.
+    # so must stop(), which resolves it with dict.pop() instead.
+    # The real session must survive the malformed calls untouched.
     mgr = _manager_with_events(tmp_path, monkeypatch)
     for bad in (["frida-1"], {"id": "frida-1"}, 123, None):
         for call in (lambda: mgr.get_events(bad),
                      lambda: mgr.events_digest(bad),
                      lambda: mgr.resume(bad),
-                     lambda: mgr.load_script(bad, "send(1);")):
+                     lambda: mgr.load_script(bad, "send(1);"),
+                     lambda: mgr.stop(bad)):
             with pytest.raises(ValueError, match="unknown frida session"):
                 call()
     assert mgr.get_events("frida-1")["total_buffered"] == 5

@@ -18,6 +18,16 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **`frida_stop` with a non-string session id now answers with
+  the named ValueError instead of crashing** — `stop()` resolves
+  the session with `dict.pop()` rather than `_get()`, so it missed
+  the non-string guard added there and an unhashable list / dict
+  id crashed with a bare `TypeError`, while an unknown string id
+  answers with the named `ValueError` (`unknown frida session
+  ...`). Non-strings are now refused up front, before any live
+  session is touched. Pinned by extending the non-string-id test
+  in `tests/test_frida_events.py`.
+
 - **A non-path `file_path` on PE carving now answers with the
   named ValueError instead of crashing** — `carve_pe_from_file()`
   passed the source straight to `Path()`, so an int / float /
