@@ -222,6 +222,8 @@ ghidra_scripts/      bundled Ghidra export script (export_analysis.py)
 unpack.py            pe-sieve runner, memory dumps, PE carver
 vendor/              triage.py + YARA rules (from malware-triage-toolkit)
 docs/BRIDGE.md       the x64dbg bridge HTTP contract
+docs/ROADMAP.md      capability roadmap (validation, unpacking,
+                     behavior aggregation, static depth)
 tests/               unit tests + full end-to-end test (mock bridge)
 examples/            run_demo.py + demo_session.md (recorded demo)
 ```

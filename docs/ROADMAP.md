@@ -1,0 +1,184 @@
+# Roadmap
+
+revlab-mcp exists so an AI agent can run a full
+triage → debug → unpack → monitor → report loop on a sample that
+never leaves the analysis host. The pieces are in place; what is
+missing is depth in four areas, in priority order. Each item states
+where we are, where we want to be, how we will know it works
+(testable acceptance criteria), and the staged milestones to get
+there. Work on a later item does not block an earlier one, but the
+ordering reflects dependency: an unvalidated debugger bridge makes
+everything downstream speculative.
+
+Progress is tracked in [CHANGELOG.md](../CHANGELOG.md); when a
+milestone lands, this file is updated in the same commit.
+
+## 1. Real-host validation of the x64dbg bridge
+
+**Where we are.** The debugger path (`debugger/` client, the
+[BRIDGE.md](BRIDGE.md) HTTP contract, breakpoints, registers,
+memory read/dump, disassembly) is exercised end to end only
+against `mock_bridge.py`, which returns canned fixtures. No tool
+has ever driven a real x64dbg on the Windows analysis host, so
+timing, error shapes, and session lifecycle against a live
+debuggee are unverified.
+
+**Goal.** A recorded validation run on the real analysis host
+proving every debugger tool against a benign test binary, with
+the gaps found fixed in the client or the contract.
+
+**Acceptance criteria.**
+
+- A checklist script (or documented manual run) executes, against
+  real x64dbg: launch, breakpoint set/hit/clear, run/pause/step,
+  register read/write, memory read (≤64 KiB cap enforced),
+  disassembly at RIP, memory-region dump to `artifacts/`, detach
+  and kill — each returning the documented result shape.
+- Failure modes verified live: debuggee exits on its own, bridge
+  restarts mid-session, breakpoint on an unmapped address,
+  attach to a nonexistent PID — all surface as structured errors,
+  never hangs or bare exceptions.
+- Latency of a full launch→breakpoint→registers round trip
+  measured and recorded; anything over a few seconds is
+  investigated, not accepted silently.
+- Results written up in `examples/` next to the mock demo, clearly
+  labelled as a real-host run, including x64dbg and bridge
+  versions.
+
+**Milestones.**
+
+1. Pick the bridge implementation (x64dbg-automate-style plugin)
+   and pin its version in the deployment docs.
+2. Validation checklist as a runnable script under `examples/`,
+   driven through the MCP tools, not the bridge directly.
+3. First real-host run; fix contract/client mismatches it exposes.
+4. Publish the recorded run; mark debugger tools "validated" in
+   the README tool list.
+
+## 2. Auto-unpacking closed loop
+
+**Where we are.** The parts exist — `pe_sieve_scan`,
+`dump_memory_region`, `carve_pe_from_dump` — but an agent must
+choreograph them by hand and guess when the unpacked image is
+resident. There is no notion of "the sample has finished
+unpacking", no OEP detection, and carved images keep whatever
+import table the dump happened to contain, so they often do not
+load in a disassembler.
+
+**Goal.** One tool call (or a short, deterministic sequence) that
+runs a packed sample under observation, detects the transition to
+the unpacked image, dumps it, rebuilds imports, and returns an
+analyzable PE in `artifacts/` with metadata only.
+
+**Acceptance criteria.**
+
+- On a set of benign packed test binaries (e.g. UPX and one
+  custom packer built for the lab), the loop produces a dumped PE
+  that Ghidra loads without manual repair, with entry point at
+  the original code and imports resolved to named DLL functions.
+- Detection is evidence-based, not timed: the trigger (memory
+  write-then-execute, section entropy drop, pe-sieve hollow/
+  injected finding) is recorded in the result.
+- Failure is structured: if no unpack transition is observed
+  within the budget, the tool returns what was seen (regions
+  written, candidate OEPs) instead of a silent empty dump.
+- Sample bytes still never leave the host: results are paths,
+  hashes, sizes, and section/import summaries.
+
+**Milestones.**
+
+1. Memory-write monitoring via Frida or debugger breakpoints on
+   the initial image's writable sections; log write→execute
+   transitions.
+2. Candidate-OEP heuristics + dump-at-transition using the
+   existing dump/carve machinery.
+3. Import reconstruction (IAT scan against loaded modules,
+   rebuild import directory) as a pure, unit-testable module.
+4. End-to-end test against packed fixtures; `auto_unpack` tool
+   exposed with the structured result above.
+
+## 3. Behavior report aggregation layer
+
+**Where we are.** Frida events are buffered, persisted to
+`artifacts/frida/<session>.jsonl`, and summarised as per-API
+counts (`frida_events_digest`). That is a pile of events, not a
+behavior report: an agent still has to reconstruct "it persisted
+via a Run key, injected into explorer.exe, then beaconed" from
+raw calls.
+
+**Goal.** An aggregation layer that turns an event stream into
+named behavior chains — persistence, process injection, C2
+communication, credential access, defense evasion — each backed
+by the concrete events that support it, aligned with the
+ATT&CK/MBC grouping capa results already use.
+
+**Acceptance criteria.**
+
+- Given recorded event fixtures for known behaviors (Run-key
+  persistence, remote-thread injection, HTTP beaconing with
+  regular interval, LSASS handle open), the aggregator emits the
+  corresponding chain with the supporting event indices, target
+  process/paths/URLs, and first/last timestamps.
+- No chain without evidence: every claim links to events; an
+  empty or benign stream yields an empty chain list, not
+  speculation.
+- Aggregation is a pure function over the JSONL event log, unit
+  tested without Frida installed, and integrated into
+  `compose_session_report` as its own section.
+- Beacon detection reports interval statistics (mean, jitter)
+  rather than a bare yes/no.
+
+**Milestones.**
+
+1. Event normalisation schema (process, API, arguments of
+   interest, timestamp) shared by the bundled Frida scripts.
+2. Rule-based chain detectors for persistence and injection,
+   tested on fixtures.
+3. Network chain detection (DNS/HTTP(S) destinations, beacon
+   interval analysis).
+4. Report integration + `frida_behavior_summary` tool.
+
+## 4. Static analysis depth
+
+**Where we are.** Static triage (vendor toolkit), capa capability
+grouping, and a Ghidra headless export exist, but the agent gets
+exports, not answers: no function-level summaries, no help
+recognising string-decryption routines, and no configuration
+extraction for known families.
+
+**Goal.** Higher-level static tools that answer the questions an
+analyst asks first: what does this function do, where are the
+decrypted strings, what is this sample's configuration.
+
+**Acceptance criteria.**
+
+- `function_summary` returns, for a named/addressed function:
+  callees, referenced strings and APIs, constants of interest,
+  and a capability hint derived from capa rules — from the
+  existing Ghidra export, without re-running analysis per query.
+- String-decryption identification flags candidate decryptor
+  functions (tight XOR/RC4/custom loops feeding a buffer later
+  passed to string APIs) with the evidence, ranked, on test
+  fixtures with known decryptors.
+- Config extraction is pluggable per family: a documented
+  extractor interface, at least one reference extractor, and a
+  structured "no config found" result — never fabricated fields.
+- All results are metadata/text; the sample-bytes-never-leave
+  rule is unchanged.
+
+**Milestones.**
+
+1. Indexed access to the Ghidra export (functions, xrefs,
+   strings) behind a small query module.
+2. `function_summary` tool + tests on fixture exports.
+3. Decryptor heuristics + ranked candidates tool.
+4. Config-extractor interface and first reference extractor.
+
+## Non-goals
+
+- Returning sample bytes or offering downloads — the host-bound
+  rule is the point of the platform.
+- Weaponised exploit development; this is defensive analysis
+  tooling.
+- Replacing the analyst: aggregation and summaries must show
+  their evidence so a human can disagree.
