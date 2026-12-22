@@ -18,6 +18,17 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Bundled Frida script names can no longer escape
+  `frida_scripts/`** — `load_bundled_script()` joined the name
+  straight onto the scripts directory, so a `../` segment or an
+  absolute path resolved outside the library and any readable
+  file on the analysis host could be read and loaded as a Frida
+  script, while a non-string name crashed the path join with a
+  bare `TypeError`. Names that do not resolve to a file directly
+  inside `frida_scripts/` are now refused with the same
+  structured `bundled script not found` error an unknown bundled
+  name gets. Pinned by a new test in `tests/test_frida_events.py`.
+
 - **`frida_stop` with a non-string session id now answers with
   the named ValueError instead of crashing** — `stop()` resolves
   the session with `dict.pop()` rather than `_get()`, so it missed

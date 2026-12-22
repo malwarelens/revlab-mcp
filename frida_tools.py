@@ -240,8 +240,19 @@ class FridaManager:
         return {"ok": True, "frida_session": frida_session, "script": name}
 
     def load_bundled_script(self, frida_session: str, name: str) -> dict:
-        path = SCRIPTS_DIR / name
-        if not path.is_file():
+        # The name must stay inside the bundled script library: a
+        # "../" segment or an absolute path used to escape
+        # SCRIPTS_DIR, so any readable file on the analysis host
+        # could be read and loaded as a Frida script, and a
+        # non-string name crashed the path join with a bare
+        # TypeError. Refuse anything that does not resolve to a
+        # file directly inside SCRIPTS_DIR, with the same
+        # structured not-found error an unknown bundled name gets.
+        if not isinstance(name, str):
+            return {"ok": False,
+                    "error": f"bundled script not found: {name!r}"}
+        path = (SCRIPTS_DIR / name).resolve()
+        if path.parent != SCRIPTS_DIR.resolve() or not path.is_file():
             return {"ok": False, "error": f"bundled script not found: {name}"}
         return self.load_script(frida_session, path.read_text(encoding="utf-8"),
                                 name=name)

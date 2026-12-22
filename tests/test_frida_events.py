@@ -43,6 +43,27 @@ def test_bundled_scripts_present():
         assert (SCRIPTS_DIR / name).is_file()
 
 
+def test_load_bundled_script_refuses_names_outside_scripts_dir(monkeypatch):
+    # A "../" segment or an absolute path used to escape
+    # frida_scripts/, so any readable file on the analysis host
+    # could be read and loaded as a script; a non-string name
+    # crashed the path join with a bare TypeError. All of them must
+    # answer with the structured not-found error, while a real
+    # bundled name still reaches load_script (here: the structured
+    # frida-unavailable result).
+    monkeypatch.setattr(frida_tools, "FRIDA_AVAILABLE", False)
+    mgr = FridaManager()
+    for bad in ("../frida_tools.py", "..\\frida_tools.py",
+                str(BASE_DIR / "frida_tools.py"), "sub/api_monitor.js",
+                "", ".", "..", 123, None, ["api_monitor.js"]):
+        result = mgr.load_bundled_script("frida-1", bad)
+        assert result["ok"] is False, bad
+        assert "bundled script not found" in result["error"], bad
+    result = mgr.load_bundled_script("frida-1", "api_monitor.js")
+    assert result["ok"] is False
+    assert result["configured"] is False
+
+
 def test_crypto_monitor_hooks_expected_apis():
     source = (SCRIPTS_DIR / "crypto_monitor.js").read_text(encoding="utf-8")
     for api in ("CryptEncrypt", "CryptDecrypt", "BCryptEncrypt"):
