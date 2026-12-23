@@ -8,6 +8,27 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Real-host validation checklist for the x64dbg debugger path**
+  (roadmap item 1, milestones 1–2) — the bridge implementation is
+  now pinned in the deployment docs (`bridge_adapter/`
+  revlab-x64dbg-adapter/1.0.0 + x64dbg-automate plugin/client
+  0.9.2, upgraded together and re-validated), and
+  `examples/validate_real_host.py` is the runnable checklist: it
+  drives launch-paused, registers, disassembly at cip, memory read
+  plus the 64 KiB cap refusal, modules, symbol breakpoint
+  set/hit/clear, run/pause/step, memory dump and terminate through
+  the MCP tools (never the bridge directly) against a benign
+  long-lived binary, with optional failure-mode checks
+  (nonexistent PID, unmapped breakpoint, register write), the
+  launch→breakpoint→registers latency, and a versioned JSON +
+  Markdown report under `examples/validation-runs/` (non-zero exit
+  on any failure). Detach is an explicit skip (no detach tool yet)
+  and bridge-restart / debuggee-exits remain listed manual checks;
+  against `mock_bridge.py` the execution-dependent checks skip and
+  the report is labelled a mock run. Pinned by
+  `tests/test_validate_real_host.py`. The first real-host run
+  (milestone 3) still needs the Windows analysis host.
+
 - **`RELAB_PORT` is validated at startup** — a non-numeric value
   (e.g. a typo like `eighty`) used to crash `load_config()` with a
   bare `ValueError` traceback, and an out-of-range port (0, 99999)

@@ -15,13 +15,16 @@ milestone lands, this file is updated in the same commit.
 
 ## 1. Real-host validation of the x64dbg bridge
 
-**Where we are.** The debugger path (`debugger/` client, the
-[BRIDGE.md](BRIDGE.md) HTTP contract, breakpoints, registers,
-memory read/dump, disassembly) is exercised end to end only
-against `mock_bridge.py`, which returns canned fixtures. No tool
+**Where we are.** The bridge implementation is picked and pinned
+(`bridge_adapter/` + x64dbg-automate plugin/client 0.9.2, see
+[BRIDGE.md](BRIDGE.md) "Pinned implementation") and the validation
+checklist exists as a runnable script
+(`examples/validate_real_host.py`, driven through the MCP tools,
+unit-tested against a fake tool surface and smoke-runnable against
+`mock_bridge.py`). What is still missing is the run itself: no tool
 has ever driven a real x64dbg on the Windows analysis host, so
 timing, error shapes, and session lifecycle against a live
-debuggee are unverified.
+debuggee are unverified until milestone 3 is executed there.
 
 **Goal.** A recorded validation run on the real analysis host
 proving every debugger tool against a benign test binary, with
@@ -47,11 +50,25 @@ the gaps found fixed in the client or the contract.
 
 **Milestones.**
 
-1. Pick the bridge implementation (x64dbg-automate-style plugin)
-   and pin its version in the deployment docs.
-2. Validation checklist as a runnable script under `examples/`,
-   driven through the MCP tools, not the bridge directly.
+1. ~~Pick the bridge implementation (x64dbg-automate-style plugin)
+   and pin its version in the deployment docs.~~ **Done:**
+   `bridge_adapter/` (revlab-x64dbg-adapter/1.0.0) +
+   x64dbg-automate plugin/client pinned at 0.9.2
+   (`bridge_adapter/requirements.txt`), documented in
+   [BRIDGE.md](BRIDGE.md) and the README deployment steps.
+2. ~~Validation checklist as a runnable script under `examples/`,
+   driven through the MCP tools, not the bridge directly.~~
+   **Done:** `examples/validate_real_host.py` covers launch,
+   breakpoint set/hit/clear, run/pause/step, registers (optional
+   write check), memory read + 64 KiB cap, disassembly at cip,
+   dump to `artifacts/`, terminate, optional failure modes
+   (nonexistent PID, unmapped breakpoint), round-trip latency, and
+   writes a versioned JSON + Markdown report. Detach is reported
+   as an explicit skip (no detach tool yet); bridge-restart and
+   debuggee-exits checks remain manual and are listed in every
+   report. Pinned by `tests/test_validate_real_host.py`.
 3. First real-host run; fix contract/client mismatches it exposes.
+   **Next — needs the Windows analysis host.**
 4. Publish the recorded run; mark debugger tools "validated" in
    the README tool list.
 

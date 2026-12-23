@@ -92,10 +92,14 @@ Regenerate it any time with:
    .\.venv\Scripts\pip install frida frida-tools yara-python   # optional but recommended
    ```
 
-3. Install the debugger bridge next to x64dbg. The bridge is any small
-   service implementing **[docs/BRIDGE.md](docs/BRIDGE.md)** — the
-   recommended route is an x64dbg plugin in the style of
-   *x64dbg-automate*. For a smoke test without x64dbg, run
+3. Install the debugger bridge next to x64dbg: the pinned
+   implementation is **[`bridge_adapter/`](bridge_adapter/README.md)**
+   driving x64dbg through the *x64dbg-automate* plugin + Python
+   client **0.9.2** (plugin and client versions must match — see
+   [docs/BRIDGE.md](docs/BRIDGE.md) "Pinned implementation").
+   Follow `bridge_adapter/README.md` for the plugin install, the
+   x64dbg breakpoint options, and starting the adapter on
+   `127.0.0.1:27042`. For a smoke test without x64dbg, run
    `mock_bridge.py` instead (canned data, no real debugging).
 4. (Optional) Download [pe-sieve](https://github.com/hasherezade/pe-sieve)
    and note its path for `RELAB_PESIEVE_PATH`.
@@ -113,9 +117,23 @@ Regenerate it any time with:
    .\.venv\Scripts\python server.py
    ```
 
-6. Allow inbound TCP 8765 in Windows Firewall **from the workstation
+6. Validate the debugger path against the real x64dbg before
+   trusting it, using a benign long-lived test binary:
+
+   ```powershell
+   .\.venv\Scripts\python examples\validate_real_host.py `
+     --sample C:\revlab\benign\notepad-copy.exe `
+     --x64dbg-version "snapshot <date>" `
+     --check-bad-pid --check-unmapped-breakpoint
+   ```
+
+   This drives launch → breakpoint set/hit/clear → run/pause/step →
+   registers/memory/disassembly → dump → terminate through the MCP
+   tools and writes a JSON + Markdown report to
+   `examples\validation-runs\` (exit code non-zero on any failure).
+7. Allow inbound TCP 8765 in Windows Firewall **from the workstation
    IP only**, on the Private profile.
-7. Point the agent's MCP client at it, e.g.:
+8. Point the agent's MCP client at it, e.g.:
 
    ```json
    { "mcpServers": { "revlab": {

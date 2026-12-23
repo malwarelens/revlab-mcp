@@ -170,7 +170,22 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/cmd":
             return self._send(200, {"output": f"mock executed: {req.get('command', '')}"})
         if path == "/breakpoints":
-            bp = {"address": req.get("address"), "location": req.get("location"),
+            address = req.get("address")
+            location = req.get("location")
+            if address is None and location:
+                # The contract (and the real adapter) return the
+                # resolved address for a module!symbol breakpoint;
+                # resolve deterministically inside the named module
+                # (or the main module) so consumers that validate
+                # the shape see the real thing.
+                module_name = str(location).split("!", 1)[0].lower()
+                module = next(
+                    (m for m in MODULES
+                     if m["name"].lower() in (module_name,
+                                              module_name + ".dll")),
+                    MODULES[0])
+                address = f"0x{int(module['base'], 16) + 0x1000:X}"
+            bp = {"address": address, "location": location,
                   "enabled": True}
             s["breakpoints"].append(bp)
             return self._send(200, bp)

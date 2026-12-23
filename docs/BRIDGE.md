@@ -13,16 +13,51 @@ canned data (used by the test-suite on non-Windows machines).
   (`"0x140001000"`). Errors: HTTP 4xx/5xx with `{"error": "..."}`.
 * One bridge session == one debuggee.
 
-## Recommended implementation
+## Pinned implementation
 
-Anything that speaks this contract works. The natural way to build the
-real bridge is an **x64dbg plugin in the style of
-[x64dbg-automate](https://github.com/mrexodia/x64dbg-automate)**
-(or a small C++/Python plugin using the x64dbg SDK bridgemain API)
-that maps the endpoints below onto x64dbg commands and the
-`DbgValFromString` / `DbgMemRead` / `DbgDisasmAt` / stack-walk APIs.
-Keep the plugin dumb: all policy (caps, auditing, sample handling)
-lives in the MCP server.
+Anything that speaks this contract works, but the deployment this
+project validates against is pinned (roadmap item 1, milestone 1):
+
+* **Bridge service:** [`bridge_adapter/`](../bridge_adapter/README.md)
+  in this repo (`revlab-x64dbg-adapter/1.0.0`), a stdlib-only HTTP
+  service implementing the endpoints below.
+* **Debugger driver:** the
+  [x64dbg-automate](https://github.com/dariushoule/x64dbg-automate)
+  plugin inside x64dbg plus its Python client
+  [`x64dbg_automate`](https://pypi.org/project/x64dbg_automate/),
+  pinned to **0.9.2** in `bridge_adapter/requirements.txt`. Plugin
+  and client negotiate a protocol compatibility string
+  (`ghost_fungus` in 0.9.x) and refuse mismatched versions, so
+  upgrade the plugin archive and the pinned client together, then
+  re-run the validation checklist below before trusting the new
+  pairing.
+* **x64dbg itself:** a recent snapshot build from
+  <https://x64dbg.com>, configured to break on the entry and system
+  breakpoints and skip TLS breakpoints (bridge_adapter/README.md
+  step 3) — `/session/start` reporting `state: "paused"` depends on
+  it. Record the snapshot date in each validation report
+  (`--x64dbg-version`).
+
+Known contract gaps of the pinned implementation are listed in
+bridge_adapter/README.md ("Unsupported / partial") — notably
+`GET /callstack` answers 501 because x64dbg-automate exposes no
+stack-walk capability. Keep the bridge dumb: all policy (caps,
+auditing, sample handling) lives in the MCP server.
+
+## Validating a deployment
+
+`examples/validate_real_host.py` is the runnable checklist
+(roadmap item 1, milestone 2). It drives the debugger tools through
+the MCP server — never this HTTP API directly — against a benign,
+long-lived test binary: launch paused, registers, disassembly at
+cip, memory read + the 64 KiB cap, modules, symbol breakpoint
+set/hit/clear, run/pause/step, memory dump to `artifacts/`,
+terminate, plus optional failure-mode checks (nonexistent PID,
+unmapped breakpoint, register write). It writes a JSON + Markdown
+report (bridge/server/x64dbg versions, per-check status and
+duration, launch→breakpoint→registers latency) and exits non-zero
+on any failure. Against `mock_bridge.py` the execution-dependent
+checks are skipped and the report is labelled a mock run.
 
 ## Endpoints
 
