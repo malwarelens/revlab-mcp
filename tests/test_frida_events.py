@@ -39,7 +39,8 @@ def _fake_entry():
 
 def test_bundled_scripts_present():
     for name in ("api_monitor.js", "crypto_monitor.js",
-                 "process_network.js"):
+                 "process_network.js",
+                 "memory_write_monitor.js"):
         assert (SCRIPTS_DIR / name).is_file()
 
 
@@ -79,9 +80,23 @@ def test_process_network_hooks_expected_apis():
         assert api in source
 
 
+def test_memory_write_monitor_hooks_expected_apis():
+    source = (SCRIPTS_DIR / "memory_write_monitor.js").read_text(
+        encoding="utf-8")
+    for api in ("VirtualAlloc", "VirtualAllocEx",
+                "NtAllocateVirtualMemory", "WriteProcessMemory",
+                "NtWriteVirtualMemory", "VirtualProtect",
+                "VirtualProtectEx", "NtProtectVirtualMemory"):
+        assert api in source
+    # Cross-process calls must carry the handle so the transition
+    # detector can ignore other processes' address spaces.
+    assert "target_handle" in source
+
+
 @pytest.mark.skipif(shutil.which("node") is None,
                     reason="node not available for syntax check")
-@pytest.mark.parametrize("script", ["crypto_monitor.js", "process_network.js"])
+@pytest.mark.parametrize("script", ["crypto_monitor.js", "process_network.js",
+                                    "memory_write_monitor.js"])
 def test_bundled_scripts_pass_node_check(script):
     proc = subprocess.run(["node", "--check", str(SCRIPTS_DIR / script)],
                           capture_output=True, text=True)

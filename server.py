@@ -609,6 +609,17 @@ def build_server(cfg: Config) -> FastMCP:
 
     @mcp.tool()
     @audit
+    def frida_load_memory_write_monitor(frida_session: str) -> dict:
+        """Load the bundled memory_write_monitor.js (VirtualAlloc[Ex] /
+        NtAllocateVirtualMemory, WriteProcessMemory /
+        NtWriteVirtualMemory, VirtualProtect[Ex] /
+        NtProtectVirtualMemory) -- the write/protect event stream
+        frida_unpack_transitions analyses for the unpacking loop."""
+        return frida_mgr.load_bundled_script(
+            frida_session, "memory_write_monitor.js")
+
+    @mcp.tool()
+    @audit
     def frida_get_events(frida_session: str, limit: int = 200,
                          clear: bool = False) -> dict:
         """Read buffered events emitted by scripts in a Frida session."""
@@ -621,6 +632,24 @@ def build_server(cfg: Config) -> FastMCP:
         name plus the most recent events. Events are also persisted to
         artifacts/frida/<session>.jsonl as they arrive."""
         return frida_mgr.events_digest(frida_session, recent)
+
+    @mcp.tool()
+    @audit
+    def frida_unpack_transitions(frida_session: str) -> dict:
+        """Detect write->execute transitions in a Frida session's
+        buffered events (load memory_write_monitor.js first):
+        written ranges made executable, alloc(RW)->protect(RX)
+        packer shapes and executable allocations, each with
+        confidence, candidate OEP and supporting event indices.
+        Candidates for analyst review, not a verdict."""
+        # 5000 is the per-session ring-buffer cap (frida_tools
+        # MAX_EVENTS): analyse everything still buffered.
+        result = frida_mgr.get_events(frida_session, limit=5000)
+        if not result.get("ok"):
+            return result
+        transitions = unpack_mod.detect_write_execute_transitions(
+            result["events"])
+        return {"frida_session": frida_session, **transitions}
 
     @mcp.tool()
     @audit

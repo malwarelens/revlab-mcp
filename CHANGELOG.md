@@ -8,6 +8,27 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Write->execute transition detection for the unpacking loop**
+  (roadmap item 2, milestone 1, first stage) — the new bundled
+  `frida_scripts/memory_write_monitor.js`
+  (`frida_load_memory_write_monitor`) hooks VirtualAlloc[Ex] /
+  NtAllocateVirtualMemory, WriteProcessMemory /
+  NtWriteVirtualMemory and VirtualProtect[Ex] /
+  NtProtectVirtualMemory, emitting alloc/write/protect events with
+  target handles for cross-process calls. The new
+  `frida_unpack_transitions` tool runs the pure detector
+  `unpack.detect_write_execute_transitions` over a session's
+  buffered events and returns evidence-backed transitions: an
+  observed write made executable (or executed) is high confidence,
+  the classic alloc(RW) -> copy -> protect(RX) packer shape is
+  medium (memcpy-class copies are deliberately not hooked), and an
+  unattributed executable protect or RWX allocation is low. Each
+  transition carries its region, overlaps, candidate OEP and the
+  supporting event indices; cross-process addresses and malformed
+  events cannot fabricate one. Pinned by
+  `tests/test_unpack_transitions.py`; the real-host run against a
+  packed fixture is still pending. Tool count: 46 -> 48.
+
 - **Real-host validation checklist for the x64dbg debugger path**
   (roadmap item 1, milestones 1–2) — the bridge implementation is
   now pinned in the deployment docs (`bridge_adapter/`

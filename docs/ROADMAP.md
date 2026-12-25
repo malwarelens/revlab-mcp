@@ -75,12 +75,21 @@ the gaps found fixed in the client or the contract.
 ## 2. Auto-unpacking closed loop
 
 **Where we are.** The parts exist — `pe_sieve_scan`,
-`dump_memory_region`, `carve_pe_from_dump` — but an agent must
-choreograph them by hand and guess when the unpacked image is
-resident. There is no notion of "the sample has finished
-unpacking", no OEP detection, and carved images keep whatever
-import table the dump happened to contain, so they often do not
-load in a disassembler.
+`dump_memory_region`, `carve_pe_from_dump` — and milestone 1's
+first stage has landed: `frida_scripts/memory_write_monitor.js`
+emits alloc/write/protect events and the
+`frida_unpack_transitions` tool
+(`unpack.detect_write_execute_transitions`) turns them into
+evidence-backed write->execute transitions with candidate OEPs
+(observed write made executable = high confidence,
+alloc(RW)->protect(RX) = medium since the copy itself is not
+hooked, unattributed executable protect / RWX alloc = low). What
+is still missing is the rest of the loop: an agent must still
+choreograph dump/carve by hand once a transition fires, the
+monitor has not yet run against a real packed sample on the
+Windows host, and carved images keep whatever import table the
+dump happened to contain, so they often do not load in a
+disassembler.
 
 **Goal.** One tool call (or a short, deterministic sequence) that
 runs a packed sample under observation, detects the transition to
@@ -106,7 +115,13 @@ analyzable PE in `artifacts/` with metadata only.
 
 1. Memory-write monitoring via Frida or debugger breakpoints on
    the initial image's writable sections; log write→execute
-   transitions.
+   transitions. **In progress:** bundled Frida monitor
+   (`memory_write_monitor.js`), pure transition detector and
+   `frida_unpack_transitions` tool landed and unit-tested
+   (`tests/test_unpack_transitions.py`); remaining is the
+   real-host run against a benign packed fixture (with item 1
+   milestone 3) and deciding whether in-process copy coverage
+   (memcpy-class writes, currently unhooked by design) is needed.
 2. Candidate-OEP heuristics + dump-at-transition using the
    existing dump/carve machinery.
 3. Import reconstruction (IAT scan against loaded modules,

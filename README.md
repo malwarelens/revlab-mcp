@@ -158,7 +158,7 @@ Regenerate it any time with:
 | `RELAB_INBOX_DIR` | — | Sample drop directory bulk-registered by `scan_inbox`. Unset → `scan_inbox` reports "not configured". |
 | `RELAB_AUDIT_LOG` | `<artifacts>/audit.jsonl` | Audit log location. |
 
-## Tools (46)
+## Tools (48)
 
 **Samples** — `register_sample` (from a host-local path; metadata only),
 `list_samples`, `get_sample_info`, `scan_inbox` (bulk-register every
@@ -195,8 +195,15 @@ CreateFile/registry/injection/network/crypto hooks),
 CryptDecrypt / BCryptEncrypt with data lengths and 64-byte hex
 previews), `frida_load_process_network` (`process_network.js`:
 CreateProcess, WinINet/WinHTTP requests, DNS queries),
+`frida_load_memory_write_monitor` (`memory_write_monitor.js`:
+VirtualAlloc[Ex] / NtAllocateVirtualMemory, WriteProcessMemory /
+NtWriteVirtualMemory, VirtualProtect[Ex] / NtProtectVirtualMemory),
 `frida_get_events`, `frida_events_digest` (per-API counts + latest
-events), `frida_stop`. Events are buffered per session and also
+events), `frida_unpack_transitions` (write->execute transitions in
+the session's events: written ranges made executable at high
+confidence, alloc(RW)->protect(RX) packer shapes at medium,
+unattributed executable protects / RWX allocations at low, each
+with candidate OEP and supporting event indices), `frida_stop`. Events are buffered per session and also
 appended to `artifacts/frida/<session>.jsonl` as they arrive. If
 Frida is not installed on the host, these return a structured
 "not available" result.
@@ -235,7 +242,8 @@ debugger/            backend abstraction + x64dbg bridge client
 mock_bridge.py       canned-data bridge for dev/tests (stdlib only)
 frida_tools.py       Frida manager (optional dependency)
 frida_scripts/       bundled instrumentation (api_monitor.js,
-                     crypto_monitor.js, process_network.js)
+                     crypto_monitor.js, process_network.js,
+                     memory_write_monitor.js)
 ghidra_scripts/      bundled Ghidra export script (export_analysis.py)
 unpack.py            pe-sieve runner, memory dumps, PE carver
 vendor/              triage.py + YARA rules (from malware-triage-toolkit)
@@ -262,6 +270,8 @@ python3 -m venv .venv
   `tests/test_inbox.py`, `tests/test_frida_events.py`,
   `tests/test_audit.py`, `tests/test_unpack.py`,
   `tests/test_state_recovery.py`, `tests/test_bridge_responses.py`,
+  `tests/test_unpack_transitions.py` (write->execute transition
+  confidence ladder, cross-process and malformed-event guards),
   `tests/test_debug_sessions.py`,
   `tests/test_analysis_session_validation.py`) cover config enforcement (including
   the non-loopback token rule), the sample store (including
@@ -286,7 +296,7 @@ python3 -m venv .venv
   instead of erroring after the launch).
 * **End-to-end test** (`tests/test_e2e.py`) starts the mock bridge
   and the real server, connects with a real MCP client, asserts the
-  full tool list (all 46 tools), and drives: auth refusal (401),
+  full tool list (all 48 tools), and drives: auth refusal (401),
   sample registration, static triage through the vendored `triage.py`
   subprocess, `capa_analyze` against a fake capa executable
   (`tests/fake_capa.py`), the full debugger flow over the mock

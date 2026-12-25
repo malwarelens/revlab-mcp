@@ -116,6 +116,275 @@ def carve_pe_from_file(file_path: str, artifacts_dir: Path) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# Write -> execute transition detection (roadmap item 2, milestone 1)
+# ---------------------------------------------------------------------------
+#
+# Pure function over the event stream the bundled
+# frida_scripts/memory_write_monitor.js emits (the same {ts, type,
+# payload: {api, args}} envelope every Frida script here uses). It
+# answers the auto-unpacking question "when did bytes the sample
+# wrote become executable, and where?" with evidence, not timing:
+#
+# * a write (WriteProcessMemory / NtWriteVirtualMemory / MemoryWrite)
+#   followed by a protect-to-executable (VirtualProtect[Ex] /
+#   NtProtectVirtualMemory / MemoryProtect) overlapping the written
+#   range, or by an execute event inside it, is a high-confidence
+#   transition;
+# * a non-executable allocation later protected executable is the
+#   classic VirtualAlloc(RW) -> copy -> VirtualProtect(RX) packer
+#   shape and is medium confidence (the copy itself -- memcpy and
+#   friends -- is deliberately not hooked, so no write is observed);
+# * an executable allocation, or a protect-to-executable with no
+#   observed write/allocation behind it (in-place unpacking into an
+#   image section looks like this), is low confidence: a candidate
+#   for the analyst, never a verdict.
+#
+# Cross-process writes/protects (a target handle that is not the
+# current-process pseudo-handle) are ignored: their addresses belong
+# to another process's address space and must not fabricate a
+# transition in this one. Malformed events are counted and skipped,
+# mirroring summarize_events(); nothing here returns sample bytes.
+
+_WRITE_APIS = {"MemoryWrite", "WriteProcessMemory", "NtWriteVirtualMemory"}
+_PROTECT_APIS = {"MemoryProtect", "VirtualProtect", "VirtualProtectEx",
+                 "NtProtectVirtualMemory"}
+_ALLOC_APIS = {"MemoryAllocate", "VirtualAlloc", "VirtualAllocEx",
+               "NtAllocateVirtualMemory"}
+_EXECUTE_APIS = {"MemoryExecute"}
+# PAGE_EXECUTE / _READ / _READWRITE / _WRITECOPY (low byte; modifier
+# bits such as PAGE_GUARD 0x100 sit above it).
+_EXECUTE_PROTECTIONS = {0x10, 0x20, 0x40, 0x80}
+_SELF_HANDLES = {None, -1, "-1", "0xffffffff", "0xffffffffffffffff"}
+
+
+def _event_int(value) -> int | None:
+    """Parse an address/size/protection from an event: int, or a
+    decimal/0x-prefixed string (Frida pointers serialise as hex)."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        try:
+            return int(value.strip(), 0)
+        except ValueError:
+            return None
+    return None
+
+
+def _is_executable(protection) -> bool:
+    prot = _event_int(protection)
+    return prot is not None and (prot & 0xFF) in _EXECUTE_PROTECTIONS
+
+
+def _hex(value: int) -> str:
+    return f"0x{value:X}"
+
+
+def _range_dict(start: int, end: int) -> dict:
+    return {"start": _hex(start), "end": _hex(end), "size": end - start}
+
+
+def _merge_written(ranges: list[dict], start: int, end: int,
+                   index: int, ts, api: str) -> None:
+    """Insert [start, end) into the written-range list, merging
+    overlapping/adjacent ranges and keeping the evidence indices."""
+    merged = {"start": start, "end": end, "event_indices": [index],
+              "apis": {api}, "first_ts": ts, "last_ts": ts}
+    kept = []
+    for r in ranges:
+        if r["start"] <= merged["end"] and merged["start"] <= r["end"]:
+            merged["start"] = min(merged["start"], r["start"])
+            merged["end"] = max(merged["end"], r["end"])
+            merged["event_indices"] = sorted(
+                set(merged["event_indices"]) | set(r["event_indices"]))
+            merged["apis"] |= r["apis"]
+            if merged["first_ts"] is None:
+                merged["first_ts"] = r["first_ts"]
+            if ts is not None:
+                merged["last_ts"] = ts
+        else:
+            kept.append(r)
+    kept.append(merged)
+    kept.sort(key=lambda r: r["start"])
+    ranges[:] = kept
+
+
+def detect_write_execute_transitions(events) -> dict:
+    """Detect write->execute transitions in a Frida event stream.
+
+    `events` is the buffered event list of a Frida session (or any
+    iterable of the same envelopes). Returns transitions with the
+    trigger, confidence, overlapping ranges, candidate OEP and the
+    event indices that support each claim, plus the merged written
+    ranges still tracked at the end. An empty/benign stream yields
+    an empty transition list -- no chain without evidence.
+    """
+    written: list[dict] = []
+    allocations: list[dict] = []
+    transitions: list[dict] = []
+    by_key: dict[tuple, dict] = {}
+    counts = {"events_seen": 0, "write_events": 0, "protect_events": 0,
+              "alloc_events": 0, "execute_events": 0,
+              "ignored_events": 0}
+
+    def emit(trigger, confidence, start, end, index, ts, evidence,
+             overlaps, candidate_oep, basis):
+        key = (trigger, start, end)
+        existing = by_key.get(key)
+        if existing is not None:
+            existing["repeat_count"] += 1
+            existing["last_event_index"] = index
+            existing["last_ts"] = ts
+            return
+        transition = {
+            "trigger": trigger,
+            "confidence": confidence,
+            "region": _range_dict(start, end),
+            "overlaps": [_range_dict(s, e) for s, e in overlaps],
+            "written_bytes": sum(e - s for s, e in overlaps)
+                             if confidence == "high" else None,
+            "candidate_oep": _hex(candidate_oep),
+            "candidate_oep_basis": basis,
+            "evidence_event_indices": sorted(set(evidence)),
+            "first_event_index": index,
+            "last_event_index": index,
+            "first_ts": ts,
+            "last_ts": ts,
+            "repeat_count": 1,
+        }
+        by_key[key] = transition
+        transitions.append(transition)
+
+    def overlaps_of(ranges, start, end):
+        out = []
+        for r in ranges:
+            s, e = max(start, r["start"]), min(end, r["end"])
+            if s < e:
+                out.append((s, e, r))
+        return out
+
+    for index, event in enumerate(events or []):
+        counts["events_seen"] += 1
+        payload = event.get("payload") if isinstance(event, dict) else None
+        api = payload.get("api") if isinstance(payload, dict) else None
+        args = payload.get("args") if isinstance(payload, dict) else None
+        if not isinstance(api, str) or not isinstance(args, dict):
+            counts["ignored_events"] += 1
+            continue
+        if api not in _WRITE_APIS | _PROTECT_APIS | _ALLOC_APIS \
+                | _EXECUTE_APIS:
+            continue  # other monitors' events are not malformed
+        handle = args.get("target_handle")
+        if isinstance(handle, str):
+            handle = handle.strip().lower()
+        if handle not in _SELF_HANDLES:
+            counts["ignored_events"] += 1
+            continue
+        address = _event_int(args.get("address", args.get("base_address")))
+        size = _event_int(args.get("size", args.get("length")))
+        ts = event.get("ts") if isinstance(event.get("ts"), str) else None
+        if address is None or address < 0:
+            counts["ignored_events"] += 1
+            continue
+
+        if api in _WRITE_APIS:
+            if size is None or size <= 0:
+                counts["ignored_events"] += 1
+                continue
+            counts["write_events"] += 1
+            _merge_written(written, address, address + size, index, ts, api)
+        elif api in _ALLOC_APIS:
+            if size is None or size <= 0:
+                counts["ignored_events"] += 1
+                continue
+            counts["alloc_events"] += 1
+            executable = _is_executable(args.get("protection"))
+            allocations.append({"start": address, "end": address + size,
+                                "executable": executable,
+                                "event_indices": [index]})
+            if executable:
+                hits = overlaps_of(written, address, address + size)
+                if hits:
+                    emit("executable_allocation", "high", address,
+                         address + size, index, ts,
+                         [i for _, _, r in hits
+                          for i in r["event_indices"]] + [index],
+                         [(s, e) for s, e, _ in hits],
+                         hits[0][0], "first written byte in the region")
+                else:
+                    emit("executable_allocation", "low", address,
+                         address + size, index, ts, [index],
+                         [(address, address + size)], address,
+                         "allocation base (no write observed)")
+        elif api in _PROTECT_APIS:
+            if size is None or size <= 0:
+                counts["ignored_events"] += 1
+                continue
+            counts["protect_events"] += 1
+            protection = args.get("new_protection",
+                                  args.get("protection"))
+            if not _is_executable(protection):
+                continue
+            end = address + size
+            hits = overlaps_of(written, address, end)
+            if hits:
+                emit("protect_to_executable", "high", address, end,
+                     index, ts,
+                     [i for _, _, r in hits for i in r["event_indices"]]
+                     + [index],
+                     [(s, e) for s, e, _ in hits], hits[0][0],
+                     "first written byte made executable")
+                continue
+            alloc_hits = [(s, e, r) for s, e, r in
+                          overlaps_of(allocations, address, end)
+                          if not r["executable"]]
+            if alloc_hits:
+                emit("protect_to_executable", "medium", address, end,
+                     index, ts,
+                     [i for _, _, r in alloc_hits
+                      for i in r["event_indices"]] + [index],
+                     [(s, e) for s, e, _ in alloc_hits],
+                     alloc_hits[0][0],
+                     "first byte of the non-executable allocation "
+                     "made executable (copy not observed)")
+            else:
+                emit("protect_to_executable", "low", address, end,
+                     index, ts, [index], [(address, end)], address,
+                     "region base (no write or allocation observed; "
+                     "in-place unpacking looks like this)")
+        else:  # execute
+            counts["execute_events"] += 1
+            hits = overlaps_of(written, address, address + 1)
+            if hits:
+                emit("execute_after_write", "high", hits[0][2]["start"],
+                     hits[0][2]["end"], index, ts,
+                     [i for _, _, r in hits for i in r["event_indices"]]
+                     + [index],
+                     [(r["start"], r["end"]) for _, _, r in hits],
+                     address, "executed address inside a written range")
+
+    return {
+        "ok": True,
+        **counts,
+        "written_ranges": [
+            {**_range_dict(r["start"], r["end"]),
+             "event_indices": r["event_indices"],
+             "apis": sorted(r["apis"]),
+             "first_ts": r["first_ts"], "last_ts": r["last_ts"]}
+            for r in written],
+        "transitions": transitions,
+        "candidate_oeps": sorted({t["candidate_oep"]
+                                  for t in transitions}),
+        "note": "Candidates for analyst review, not a verdict: JITs and "
+                "installers also write-then-execute. Direct in-process "
+                "copies (memcpy) are not hooked, so the classic "
+                "alloc(RW) -> copy -> protect(RX) shape reports at "
+                "medium confidence.",
+    }
+
+
+# ---------------------------------------------------------------------------
 # Memory dumps via the debugger backend
 # ---------------------------------------------------------------------------
 
