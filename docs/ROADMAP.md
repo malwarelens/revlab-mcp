@@ -75,21 +75,23 @@ the gaps found fixed in the client or the contract.
 ## 2. Auto-unpacking closed loop
 
 **Where we are.** The parts exist — `pe_sieve_scan`,
-`dump_memory_region`, `carve_pe_from_dump` — and milestone 1's
-first stage has landed: `frida_scripts/memory_write_monitor.js`
-emits alloc/write/protect events and the
-`frida_unpack_transitions` tool
-(`unpack.detect_write_execute_transitions`) turns them into
-evidence-backed write->execute transitions with candidate OEPs
-(observed write made executable = high confidence,
+`dump_memory_region`, `carve_pe_from_dump` — milestone 1's first
+stage has landed (`frida_scripts/memory_write_monitor.js` emits
+alloc/write/protect events and the `frida_unpack_transitions` tool,
+`unpack.detect_write_execute_transitions`, turns them into
+evidence-backed write->execute transitions with candidate OEPs:
+observed write made executable = high confidence,
 alloc(RW)->protect(RX) = medium since the copy itself is not
-hooked, unattributed executable protect / RWX alloc = low). What
-is still missing is the rest of the loop: an agent must still
-choreograph dump/carve by hand once a transition fires, the
-monitor has not yet run against a real packed sample on the
-Windows host, and carved images keep whatever import table the
-dump happened to contain, so they often do not load in a
-disassembler.
+hooked, unattributed executable protect / RWX alloc = low), and
+milestone 2's dump-at-transition stage has landed with it:
+`unpack.plan_transition_dumps` ranks candidates by a transparent
+score and the `unpack_dump_transitions` tool dumps the top regions
+through the debugger backend and carves each dump, with structured
+no-candidate and partial-failure results. What is still missing is
+the rest of the loop: the monitor and the dump path have not yet
+run against a real packed sample on the Windows host, and carved
+images keep whatever import table the dump happened to contain, so
+they often do not load in a disassembler.
 
 **Goal.** One tool call (or a short, deterministic sequence) that
 runs a packed sample under observation, detects the transition to
@@ -123,7 +125,17 @@ analyzable PE in `artifacts/` with metadata only.
    milestone 3) and deciding whether in-process copy coverage
    (memcpy-class writes, currently unhooked by design) is needed.
 2. Candidate-OEP heuristics + dump-at-transition using the
-   existing dump/carve machinery.
+   existing dump/carve machinery. **In progress:**
+   `unpack.plan_transition_dumps` (transparent scoring — confidence,
+   executed-vs-protected trigger, written-byte coverage, repeats,
+   alignment/size/OEP sanity — with overlap de-duplication, dump
+   truncation and explained skips) and the
+   `unpack_dump_transitions` tool (dump top-ranked regions via the
+   debugger backend, carve each, structured no-candidate/partial
+   results) landed and unit-tested against a fake backend
+   (`tests/test_unpack_dump_transitions.py`); remaining is the
+   real-host run against a benign packed fixture (with item 1
+   milestone 3).
 3. Import reconstruction (IAT scan against loaded modules,
    rebuild import directory) as a pure, unit-testable module.
 4. End-to-end test against packed fixtures; `auto_unpack` tool

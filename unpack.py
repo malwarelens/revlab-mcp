@@ -385,6 +385,267 @@ def detect_write_execute_transitions(events) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# Candidate-OEP ranking + dump-at-transition (roadmap item 2, milestone 2)
+# ---------------------------------------------------------------------------
+#
+# detect_write_execute_transitions() says *where* something became
+# executable; the next step of the loop used to be choreographed by
+# hand (pick a transition, dump_memory_region, carve_pe_from_dump,
+# repeat for the next candidate). The two functions below close that
+# gap without hiding the judgement: plan_transition_dumps() ranks the
+# candidates with an explicit, evidence-derived score (every point is
+# listed in score_reasons) and decides what would be dumped and what
+# is skipped and why; dump_transition_candidates() executes the plan
+# through the debugger backend and carves each dump, returning
+# metadata only. A stream with no candidate at the requested
+# confidence is a structured result carrying what *was* seen
+# (written ranges, transitions), never a silent empty dump, and one
+# candidate's dump failure does not abort the rest.
+
+_CONFIDENCE_RANK = {"low": 1, "medium": 2, "high": 3}
+_CONFIDENCE_SCORE = {"low": 30, "medium": 65, "high": 100}
+_TRIGGER_SCORE = {"execute_after_write": 25,
+                  "protect_to_executable": 10,
+                  "executable_allocation": 0}
+DEFAULT_MAX_DUMP_REGION = 16 * 1024 * 1024
+
+
+def _transition_list(transitions) -> list:
+    """Accept the detector's result dict or a bare transition list."""
+    if isinstance(transitions, dict):
+        items = transitions.get("transitions")
+        return items if isinstance(items, list) else []
+    if isinstance(transitions, (list, tuple)):
+        return list(transitions)
+    return []
+
+
+def plan_transition_dumps(transitions, min_confidence: str = "medium",
+                          max_dumps: int = 3,
+                          max_region_size: int = DEFAULT_MAX_DUMP_REGION
+                          ) -> dict:
+    """Rank write->execute transitions as dump candidates.
+
+    Pure function: no backend, no I/O. Scoring is deliberately
+    transparent -- confidence dominates, an actually-executed
+    transition outranks a merely-protected one, and written-byte
+    coverage, page alignment, a sane region size and an in-region
+    candidate OEP each add their points with the reason recorded.
+    Overlapping regions are de-duplicated in favour of the higher
+    ranked candidate (dumping both would carve the same image
+    twice); regions larger than `max_region_size` are dumped
+    truncated from the region base, where a PE header would sit,
+    and flagged as such rather than skipped outright.
+    """
+    if min_confidence not in _CONFIDENCE_RANK:
+        raise ValueError(
+            f"invalid min_confidence: {min_confidence!r} "
+            f"(expected one of {sorted(_CONFIDENCE_RANK)})")
+    try:
+        max_dumps = int(max_dumps)
+        max_region_size = int(max_region_size)
+    except (TypeError, ValueError):
+        raise ValueError("max_dumps and max_region_size must be "
+                         "integers") from None
+    if max_dumps < 1:
+        raise ValueError("max_dumps must be at least 1")
+    if max_region_size < 0x1000:
+        raise ValueError("max_region_size must be at least 4096")
+
+    candidates: list[dict] = []
+    skipped: list[dict] = []
+    for transition in _transition_list(transitions):
+        if not isinstance(transition, dict):
+            skipped.append({"transition": transition,
+                            "reason": "malformed transition entry"})
+            continue
+        region = transition.get("region") or {}
+        start = _event_int(region.get("start"))
+        end = _event_int(region.get("end"))
+        confidence = transition.get("confidence")
+        base = {
+            "trigger": transition.get("trigger"),
+            "confidence": confidence,
+            "region": region,
+            "candidate_oep": transition.get("candidate_oep"),
+            "candidate_oep_basis":
+                transition.get("candidate_oep_basis"),
+            "evidence_event_indices":
+                transition.get("evidence_event_indices", []),
+            "first_event_index": transition.get("first_event_index"),
+            "last_event_index": transition.get("last_event_index"),
+        }
+        if start is None or end is None or end <= start \
+                or confidence not in _CONFIDENCE_RANK:
+            skipped.append({**base,
+                            "reason": "unusable region or confidence"})
+            continue
+        if _CONFIDENCE_RANK[confidence] < _CONFIDENCE_RANK[min_confidence]:
+            skipped.append({**base, "reason":
+                            f"confidence {confidence} below "
+                            f"min_confidence {min_confidence}"})
+            continue
+
+        size = end - start
+        reasons: list[str] = []
+        score = _CONFIDENCE_SCORE[confidence]
+        reasons.append(f"{confidence} confidence (+{score})")
+        trigger_points = _TRIGGER_SCORE.get(transition.get("trigger"), 0)
+        if trigger_points:
+            score += trigger_points
+            reasons.append(f"trigger {transition.get('trigger')} "
+                           f"(+{trigger_points})")
+        written = transition.get("written_bytes")
+        if isinstance(written, int) and written > 0:
+            coverage = min(written, size) / size
+            points = round(coverage * 20)
+            if points:
+                score += points
+                reasons.append(
+                    f"observed writes cover {coverage:.0%} of the "
+                    f"region (+{points})")
+        repeat = transition.get("repeat_count")
+        if isinstance(repeat, int) and repeat > 1:
+            points = min(repeat - 1, 5) * 2
+            score += points
+            reasons.append(f"transition repeated {repeat} times "
+                           f"(+{points})")
+        if start % 0x1000 == 0:
+            score += 5
+            reasons.append("page-aligned region base (+5)")
+        if 0x1000 <= size <= max_region_size:
+            score += 5
+            reasons.append("region size within dump budget (+5)")
+        oep = _event_int(transition.get("candidate_oep"))
+        if oep is not None and start <= oep < end:
+            score += 5
+            reasons.append("candidate OEP inside the region (+5)")
+
+        candidates.append({
+            **base,
+            "score": score,
+            "score_reasons": reasons,
+            "dump_address": _hex(start),
+            "dump_size": min(size, max_region_size),
+            "dump_truncated": size > max_region_size,
+            "_start": start, "_end": end,
+        })
+
+    # Highest score first; ties go to the earliest evidence, so the
+    # first thing the sample unpacked wins over later noise.
+    candidates.sort(key=lambda c: (-c["score"],
+                                   c["first_event_index"]
+                                   if isinstance(c["first_event_index"],
+                                                 int) else 1 << 62))
+    selected: list[dict] = []
+    for candidate in candidates:
+        overlap = next(
+            (s for s in selected
+             if candidate["_start"] < s["_end"]
+             and s["_start"] < candidate["_end"]), None)
+        if overlap is not None:
+            skipped.append({
+                k: v for k, v in candidate.items()
+                if not k.startswith("_")} | {
+                "reason": "region overlaps higher-ranked candidate "
+                          f"at {overlap['dump_address']}"})
+            continue
+        if len(selected) >= max_dumps:
+            skipped.append({
+                k: v for k, v in candidate.items()
+                if not k.startswith("_")} | {
+                "reason": f"beyond max_dumps={max_dumps}"})
+            continue
+        candidate["rank"] = len(selected) + 1
+        selected.append(candidate)
+    for candidate in selected:
+        candidate.pop("_start")
+        candidate.pop("_end")
+
+    return {
+        "ok": True,
+        "min_confidence": min_confidence,
+        "max_dumps": max_dumps,
+        "max_region_size": max_region_size,
+        "candidate_count": len(selected) + len(skipped),
+        "selected": selected,
+        "skipped": skipped,
+    }
+
+
+def dump_transition_candidates(backend: DebuggerBackend, events,
+                               artifacts_dir: Path,
+                               min_confidence: str = "medium",
+                               max_dumps: int = 3,
+                               max_region_size: int =
+                               DEFAULT_MAX_DUMP_REGION) -> dict:
+    """Dump + carve the top-ranked transitions in a Frida event stream.
+
+    The deterministic middle of the auto-unpacking loop: detect
+    write->execute transitions, rank them (plan_transition_dumps),
+    dump each selected region through the debugger backend into
+    artifacts/dumps/ and carve embedded PEs into artifacts/carved/.
+    Only metadata is returned. Per-candidate failures are structured
+    entries, not exceptions; `ok` is False only when candidates were
+    selected and every dump failed. Import reconstruction on the
+    carved images is roadmap milestone 3 and deliberately not
+    attempted here.
+    """
+    detection = detect_write_execute_transitions(events)
+    plan = plan_transition_dumps(detection, min_confidence, max_dumps,
+                                 max_region_size)
+    dumps: list[dict] = []
+    for candidate in plan["selected"]:
+        entry = {**candidate}
+        try:
+            dump = dump_memory_region(backend, candidate["dump_address"],
+                                      candidate["dump_size"],
+                                      artifacts_dir)
+        except (DebuggerError, OSError) as exc:
+            entry.update({"ok": False, "error": str(exc)})
+            dumps.append(entry)
+            continue
+        entry["dump"] = dump
+        if not dump["written_size"]:
+            entry.update({"ok": False,
+                          "error": "backend returned no bytes for "
+                                   "the region"})
+            dumps.append(entry)
+            continue
+        try:
+            carved = carve_pe_from_file(dump["path"], artifacts_dir)
+            entry.update({"ok": True,
+                          "carved_count": carved["carved_count"],
+                          "carved": carved["carved"]})
+        except (OSError, ValueError) as exc:
+            entry.update({"ok": False,
+                          "error": f"carve failed: {exc}"})
+        dumps.append(entry)
+
+    succeeded = sum(1 for d in dumps if d["ok"])
+    result = {
+        "ok": not dumps or succeeded > 0,
+        "partial": 0 < succeeded < len(dumps),
+        "detection": {k: detection[k] for k in
+                      ("events_seen", "write_events", "protect_events",
+                       "alloc_events", "execute_events",
+                       "ignored_events", "written_ranges",
+                       "transitions", "candidate_oeps")},
+        "plan": plan,
+        "dumps": dumps,
+        "dumped_count": succeeded,
+        "carved_count": sum(d.get("carved_count", 0) for d in dumps),
+    }
+    if not dumps:
+        result["note"] = (
+            f"no write->execute transition at or above "
+            f"{min_confidence} confidence in the buffered events; "
+            "nothing dumped. detection carries what was seen "
+            "(written ranges and any lower-confidence transitions).")
+    return result
+
+
+# ---------------------------------------------------------------------------
 # Memory dumps via the debugger backend
 # ---------------------------------------------------------------------------
 

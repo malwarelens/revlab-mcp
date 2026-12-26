@@ -49,6 +49,7 @@ EXPECTED_TOOLS = {
     "frida_load_memory_write_monitor", "frida_unpack_transitions",
     "frida_get_events", "frida_events_digest", "frida_stop",
     "pe_sieve_scan", "dump_memory_region", "carve_pe_from_dump",
+    "unpack_dump_transitions",
     "session_create", "session_list", "session_get", "session_note",
     "session_close", "compose_session_report", "lab_health",
 }

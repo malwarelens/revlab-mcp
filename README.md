@@ -158,7 +158,7 @@ Regenerate it any time with:
 | `RELAB_INBOX_DIR` | — | Sample drop directory bulk-registered by `scan_inbox`. Unset → `scan_inbox` reports "not configured". |
 | `RELAB_AUDIT_LOG` | `<artifacts>/audit.jsonl` | Audit log location. |
 
-## Tools (48)
+## Tools (49)
 
 **Samples** — `register_sample` (from a host-local path; metadata only),
 `list_samples`, `get_sample_info`, `scan_inbox` (bulk-register every
@@ -211,7 +211,14 @@ Frida is not installed on the host, these return a structured
 **Unpacking** — `pe_sieve_scan` (process scan for injected/hollowed
 PEs), `dump_memory_region` (region → `artifacts/dumps/`, metadata
 returned), `carve_pe_from_dump` (pure-Python PE carving from a dump in
-`artifacts/`, carved images → `artifacts/carved/`).
+`artifacts/`, carved images → `artifacts/carved/`),
+`unpack_dump_transitions` (dump-at-transition: ranks a Frida
+session's write->execute transitions by candidate-OEP score —
+confidence, executed-vs-protected trigger, written-byte coverage —
+dumps the top regions through the debugger backend and carves each
+dump, returning the ranked plan with skip reasons plus dump/carve
+metadata; no qualifying transition is a structured result carrying
+what was seen, not an empty dump).
 
 **Sessions** — `session_create`, `session_list`, `session_get`,
 `session_note`, `session_close`, `compose_session_report` (renders a
@@ -272,6 +279,9 @@ python3 -m venv .venv
   `tests/test_state_recovery.py`, `tests/test_bridge_responses.py`,
   `tests/test_unpack_transitions.py` (write->execute transition
   confidence ladder, cross-process and malformed-event guards),
+  `tests/test_unpack_dump_transitions.py` (candidate-OEP ranking,
+  overlap de-duplication, dump truncation, dump+carve through a fake
+  backend, structured no-candidate / partial-failure results),
   `tests/test_debug_sessions.py`,
   `tests/test_analysis_session_validation.py`) cover config enforcement (including
   the non-loopback token rule), the sample store (including
@@ -296,7 +306,7 @@ python3 -m venv .venv
   instead of erroring after the launch).
 * **End-to-end test** (`tests/test_e2e.py`) starts the mock bridge
   and the real server, connects with a real MCP client, asserts the
-  full tool list (all 48 tools), and drives: auth refusal (401),
+  full tool list (all 49 tools), and drives: auth refusal (401),
   sample registration, static triage through the vendored `triage.py`
   subprocess, `capa_analyze` against a fake capa executable
   (`tests/fake_capa.py`), the full debugger flow over the mock

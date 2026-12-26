@@ -689,6 +689,35 @@ def build_server(cfg: Config) -> FastMCP:
         artifacts/carved/; only metadata is returned."""
         return unpack_mod.carve_pe_from_file(file_path, cfg.artifacts_dir)
 
+    @mcp.tool()
+    @audit
+    def unpack_dump_transitions(frida_session: str, session_id: str = "",
+                                max_dumps: int = 3,
+                                min_confidence: str = "medium") -> dict:
+        """Dump-at-transition for the auto-unpacking loop: rank the
+        write->execute transitions in a Frida session's buffered
+        events (load memory_write_monitor.js first) by candidate-OEP
+        score, dump the top regions (max_dumps, at or above
+        min_confidence) through the debugger backend into
+        artifacts/dumps/ and carve embedded PEs into
+        artifacts/carved/. Returns the ranked plan (including what
+        was skipped and why), per-candidate dump/carve metadata and
+        the detection evidence -- never sample bytes. No qualifying
+        transition is a structured result, not an empty dump."""
+        result = frida_mgr.get_events(frida_session, limit=5000)
+        if not result.get("ok"):
+            return result
+        inst = backend_for(session_id)
+        if inst is None:
+            return no_backend()
+        try:
+            outcome = unpack_mod.dump_transition_candidates(
+                inst, result["events"], cfg.artifacts_dir,
+                min_confidence=min_confidence, max_dumps=max_dumps)
+        except ValueError as exc:
+            return {"ok": False, "configured": True, "error": str(exc)}
+        return {"frida_session": frida_session, **outcome}
+
     # -- analysis sessions ---------------------------------------------------------
     @mcp.tool()
     @audit

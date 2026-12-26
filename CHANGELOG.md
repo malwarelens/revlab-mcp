@@ -8,6 +8,28 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Candidate-OEP ranking and dump-at-transition for the unpacking
+  loop** (roadmap item 2, milestone 2) — detecting a write->execute
+  transition no longer leaves the dump/carve choreography to the
+  agent. `unpack.plan_transition_dumps` ranks transitions with a
+  transparent score (confidence dominates; an actually-executed
+  transition outranks a merely-protected one; written-byte coverage,
+  repeat count, page alignment, sane size and an in-region candidate
+  OEP each add recorded points), de-duplicates overlapping regions
+  in favour of the higher-ranked candidate, truncates oversized
+  regions to a dump budget from the region base, and explains every
+  skip. The new `unpack_dump_transitions` tool runs the plan: it
+  dumps the top regions (default at most 3, medium confidence or
+  above) through the debugger backend into `artifacts/dumps/` and
+  carves embedded PEs into `artifacts/carved/`, returning the ranked
+  plan, detection evidence and per-candidate dump/carve metadata —
+  never sample bytes. No qualifying transition is a structured
+  result carrying what was seen; one candidate's dump failure does
+  not abort the rest (`partial` is reported). Pinned by
+  `tests/test_unpack_dump_transitions.py` against a fake backend;
+  import reconstruction (milestone 3) and the real-host packed
+  fixture run are still pending. Tool count: 48 -> 49.
+
 - **Write->execute transition detection for the unpacking loop**
   (roadmap item 2, milestone 1, first stage) — the new bundled
   `frida_scripts/memory_write_monitor.js`
