@@ -340,3 +340,7 @@ this project.
 * Scylla integration for IAT reconstruction after dumping
 * OEP-finding heuristics (ESP law / memory-breakpoint automation)
 * TLS for the MCP endpoint
+
+## License
+
+MIT + NO CLAUDE (LicenseRef-MITNC-1.0) -- see [LICENSE](LICENSE).
