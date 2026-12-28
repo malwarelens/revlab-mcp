@@ -343,4 +343,4 @@ this project.
 
 ## License
 
-MIT + NO CLAUDE (LicenseRef-MITNC-1.0) -- see [LICENSE](LICENSE).
+MIT + NO CLAUDE / No Capture (LicenseRef-MITNC-1.1) -- see [LICENSE](LICENSE).
