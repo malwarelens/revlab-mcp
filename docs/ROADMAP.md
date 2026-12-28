@@ -87,11 +87,17 @@ milestone 2's dump-at-transition stage has landed with it:
 `unpack.plan_transition_dumps` ranks candidates by a transparent
 score and the `unpack_dump_transitions` tool dumps the top regions
 through the debugger backend and carves each dump, with structured
-no-candidate and partial-failure results. What is still missing is
-the rest of the loop: the monitor and the dump path have not yet
-run against a real packed sample on the Windows host, and carved
-images keep whatever import table the dump happened to contain, so
-they often do not load in a disassembler.
+no-candidate and partial-failure results, and milestone 3's import
+reconstruction has landed as the pure `import_rebuild.py` module
+plus the `rebuild_pe_imports` tool
+(resolved-IAT slot runs matched against a caller-supplied
+loaded-module export list become an import directory in an appended
+section; isolated, ambiguous and unresolved pointers are reported,
+never guessed). What is still missing is the rest of the loop: the
+monitor, dump path and import rebuild have not yet run against a
+real packed sample on the Windows host, so whether the rebuilt
+image loads in Ghidra without manual repair is unverified until
+that fixture run.
 
 **Goal.** One tool call (or a short, deterministic sequence) that
 runs a packed sample under observation, detects the transition to
@@ -138,6 +144,16 @@ analyzable PE in `artifacts/` with metadata only.
    milestone 3).
 3. Import reconstruction (IAT scan against loaded modules,
    rebuild import directory) as a pure, unit-testable module.
+   **In progress:** `import_rebuild.py` (`scan_iat` +
+   `rebuild_import_directory` for PE32/PE32+, appended
+   `.idata`/`.rimp` section, FirstThunk bound to the original
+   slots, structured no-candidate / no-header-slack /
+   certificate-table refusals) and the `rebuild_pe_imports` tool
+   landed and unit-tested (`tests/test_import_rebuild.py`, rebuilt
+   descriptors parsed back independently); remaining is the
+   real-host packed-fixture run proving Ghidra loads the result,
+   and sourcing the module/export list automatically instead of
+   from the caller.
 4. End-to-end test against packed fixtures; `auto_unpack` tool
    exposed with the structured result above.
 

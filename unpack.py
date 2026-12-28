@@ -588,8 +588,10 @@ def dump_transition_candidates(backend: DebuggerBackend, events,
     Only metadata is returned. Per-candidate failures are structured
     entries, not exceptions; `ok` is False only when candidates were
     selected and every dump failed. Import reconstruction on the
-    carved images is roadmap milestone 3 and deliberately not
-    attempted here.
+    carved images is the separate `rebuild_pe_imports` step
+    (import_rebuild.py, roadmap milestone 3): it needs the
+    loaded-module export list, which this Frida-event path does not
+    carry.
     """
     detection = detect_write_execute_transitions(events)
     plan = plan_transition_dumps(detection, min_confidence, max_dumps,

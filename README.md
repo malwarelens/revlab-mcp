@@ -158,7 +158,7 @@ Regenerate it any time with:
 | `RELAB_INBOX_DIR` | — | Sample drop directory bulk-registered by `scan_inbox`. Unset → `scan_inbox` reports "not configured". |
 | `RELAB_AUDIT_LOG` | `<artifacts>/audit.jsonl` | Audit log location. |
 
-## Tools (49)
+## Tools (50)
 
 **Samples** — `register_sample` (from a host-local path; metadata only),
 `list_samples`, `get_sample_info`, `scan_inbox` (bulk-register every
@@ -218,7 +218,13 @@ confidence, executed-vs-protected trigger, written-byte coverage —
 dumps the top regions through the debugger backend and carves each
 dump, returning the ranked plan with skip reasons plus dump/carve
 metadata; no qualifying transition is a structured result carrying
-what was seen, not an empty dump).
+what was seen, not an empty dump), `rebuild_pe_imports` (import
+reconstruction for a carved PE: resolved IAT slot runs matched
+against the loaded-module export list become a real import directory
+in an appended section, rebuilt image → `artifacts/rebuilt/`;
+isolated/ambiguous/unresolved pointers are reported, never guessed,
+and no candidates or no header slack is a structured refusal
+carrying the scan).
 
 **Sessions** — `session_create`, `session_list`, `session_get`,
 `session_note`, `session_close`, `compose_session_report` (renders a
@@ -253,6 +259,7 @@ frida_scripts/       bundled instrumentation (api_monitor.js,
                      memory_write_monitor.js)
 ghidra_scripts/      bundled Ghidra export script (export_analysis.py)
 unpack.py            pe-sieve runner, memory dumps, PE carver
+import_rebuild.py    IAT scan + import-directory reconstruction for dumps
 vendor/              triage.py + YARA rules (from malware-triage-toolkit)
 docs/BRIDGE.md       the x64dbg bridge HTTP contract
 docs/ROADMAP.md      capability roadmap (validation, unpacking,
@@ -306,7 +313,7 @@ python3 -m venv .venv
   instead of erroring after the launch).
 * **End-to-end test** (`tests/test_e2e.py`) starts the mock bridge
   and the real server, connects with a real MCP client, asserts the
-  full tool list (all 49 tools), and drives: auth refusal (401),
+  full tool list (all 50 tools), and drives: auth refusal (401),
   sample registration, static triage through the vendored `triage.py`
   subprocess, `capa_analyze` against a fake capa executable
   (`tests/fake_capa.py`), the full debugger flow over the mock

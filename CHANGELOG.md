@@ -8,6 +8,31 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Import reconstruction for carved dumps** (roadmap item 2,
+  milestone 3) — a carved image no longer keeps whatever import
+  table the dump happened to contain. The new pure module
+  `import_rebuild.py` scans a PE32/PE32+ image for aligned slots
+  whose value is exactly a known export address from the
+  loaded-module list supplied by the caller (name, base, exports
+  by name/ordinal, RVA or absolute address), groups consecutive
+  same-DLL slots into IAT runs, and rebuilds a real import
+  directory -- descriptors, lookup tables, hint/name and ordinal
+  entries -- in an appended `.idata`/`.rimp` section, with each
+  descriptor's FirstThunk pointing at the original slot run so a
+  disassembler names the slots the code calls through. The new
+  `rebuild_pe_imports` tool jails its source to `artifacts/`,
+  writes the rebuilt image to `artifacts/rebuilt/` and returns
+  metadata plus the scan report only. Isolated pointers (below
+  `min_run`, default 2), targets claimed by two exports, and
+  in-module pointers matching no export are reported separately,
+  never guessed into imports; no candidates, no header slack for
+  the new section header, or a certificate table is a structured
+  refusal carrying the scan, with nothing overwritten. Pinned by
+  `tests/test_import_rebuild.py`, which parses the rebuilt
+  descriptors back independently for both PE32 and PE32+; the
+  real-host packed-fixture run and the `auto_unpack` integration
+  (milestone 4) are still pending. Tool count: 49 -> 50.
+
 - **Candidate-OEP ranking and dump-at-transition for the unpacking
   loop** (roadmap item 2, milestone 2) — detecting a write->execute
   transition no longer leaves the dump/carve choreography to the

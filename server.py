@@ -26,6 +26,7 @@ from mcp.server.fastmcp import FastMCP
 
 import capa_tools
 import ghidra_tools
+import import_rebuild as import_rebuild_mod
 import inbox as inbox_mod
 import report as report_mod
 import unpack as unpack_mod
@@ -94,7 +95,8 @@ def build_server(cfg: Config) -> FastMCP:
                       "session_id to route calls to a per-session debugger), "
                       "instrument with frida_* "
                       "tools, unpack with pe_sieve_scan / dump_memory_region "
-                      "/ carve_pe_from_dump, check the platform with "
+                      "/ carve_pe_from_dump / unpack_dump_transitions / "
+                      "rebuild_pe_imports, check the platform with "
                       "lab_health, and summarise a finished session "
                       "with compose_session_report. "
                       "No tool returns sample bytes."))
@@ -717,6 +719,33 @@ def build_server(cfg: Config) -> FastMCP:
         except ValueError as exc:
             return {"ok": False, "configured": True, "error": str(exc)}
         return {"frida_session": frida_session, **outcome}
+
+    @mcp.tool()
+    @audit
+    def rebuild_pe_imports(file_path: str, modules: list[dict],
+                           min_run: int = 2) -> dict:
+        """Rebuild the import directory of a carved PE in artifacts/.
+
+        `modules` is the loaded-module list from the analysis host:
+        [{"name": "KERNEL32.dll", "base": "0x7FF6...", "size": ...,
+          "exports": [{"name": "CreateFileW", "rva": "0x1100"},
+                      {"ordinal": 42, "rva": ...}]}]
+        (base/size/rva accept ints or hex strings; an export may
+        carry an absolute "address" instead of "rva"). Aligned slots
+        whose value is exactly a known export address are grouped
+        into same-DLL runs; runs of at least min_run slots become
+        import descriptors in an appended section, with FirstThunk
+        pointing at the original slots, and the rebuilt image is
+        written to artifacts/rebuilt/. Isolated pointers, ambiguous
+        targets and in-module pointers matching no export are
+        reported, never guessed. No candidates / no header slack /
+        a certificate table is a structured refusal carrying the
+        scan; only metadata is returned, never image bytes."""
+        try:
+            return import_rebuild_mod.rebuild_imports_from_file(
+                file_path, modules, cfg.artifacts_dir, min_run=min_run)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
 
     # -- analysis sessions ---------------------------------------------------------
     @mcp.tool()
