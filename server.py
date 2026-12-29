@@ -24,6 +24,7 @@ from pathlib import Path
 import httpx
 from mcp.server.fastmcp import FastMCP
 
+import auto_unpack as auto_unpack_mod
 import capa_tools
 import ghidra_tools
 import import_rebuild as import_rebuild_mod
@@ -746,6 +747,42 @@ def build_server(cfg: Config) -> FastMCP:
                 file_path, modules, cfg.artifacts_dir, min_run=min_run)
         except ValueError as exc:
             return {"ok": False, "error": str(exc)}
+
+    @mcp.tool()
+    @audit
+    def auto_unpack(frida_session: str, session_id: str = "",
+                    modules: list[dict] | None = None,
+                    max_dumps: int = 3,
+                    min_confidence: str = "medium",
+                    min_run: int = 2) -> dict:
+        """Auto-unpacking closed loop in one call: rank the
+        write->execute transitions in a Frida session's buffered
+        events (load memory_write_monitor.js first), dump the top
+        regions through the debugger backend, carve embedded PEs,
+        and -- when `modules` (the loaded-module export list, same
+        shape as rebuild_pe_imports) is supplied -- rebuild each
+        carved image's import directory. Returns one stage verdict
+        (no_transition / dump_failed / dumped_no_carve /
+        carved_rebuild_skipped / carved_rebuild_refused / rebuilt),
+        the transition evidence, per-candidate outcomes and the best
+        image (rebuilt preferred) as metadata with a suggested entry
+        RVA from the candidate OEP -- never sample bytes. Without
+        `modules` the loop still dumps and carves and names the
+        missing input as the next step."""
+        result = frida_mgr.get_events(frida_session, limit=5000)
+        if not result.get("ok"):
+            return result
+        inst = backend_for(session_id)
+        if inst is None:
+            return no_backend()
+        try:
+            outcome = auto_unpack_mod.run_auto_unpack(
+                inst, result["events"], cfg.artifacts_dir,
+                modules=modules, min_confidence=min_confidence,
+                max_dumps=max_dumps, min_run=min_run)
+        except ValueError as exc:
+            return {"ok": False, "configured": True, "error": str(exc)}
+        return {"frida_session": frida_session, **outcome}
 
     # -- analysis sessions ---------------------------------------------------------
     @mcp.tool()

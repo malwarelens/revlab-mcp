@@ -8,6 +8,27 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Auto-unpacking closed loop** (roadmap item 2, milestone 4,
+  first stage) — the three unpacking stages no longer need agent
+  choreography. The new `auto_unpack.py` chains transition
+  detection/ranking, dump-at-transition, PE carving and import
+  reconstruction into `run_auto_unpack`, exposed as the
+  `auto_unpack` tool: one call over a Frida session's buffered
+  memory-write-monitor events (plus the loaded-module export list,
+  same shape as `rebuild_pe_imports`) returns a single stage
+  verdict — `no_transition`, `dump_failed`, `dumped_no_carve`,
+  `carved_rebuild_skipped` (no module list supplied; the carved
+  image and the missing input are named), `carved_rebuild_refused`
+  (per-image refusal reasons carried) or `rebuilt` — with the
+  transition evidence, per-candidate outcomes, a named next step,
+  and the best image (rebuilt preferred, most imports resolved,
+  ties to the higher-ranked transition) as metadata including a
+  suggested entry RVA derived from the candidate OEP. Sample bytes
+  still never leave the host. Pinned by `tests/test_auto_unpack.py`
+  against a fake backend serving a synthetic PE with planted
+  resolved IAT slots; the real packed-fixture run on the Windows
+  host remains pending. Tool count: 50 -> 51.
+
 - **Import reconstruction for carved dumps** (roadmap item 2,
   milestone 3) — a carved image no longer keeps whatever import
   table the dump happened to contain. The new pure module

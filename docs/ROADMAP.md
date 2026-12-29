@@ -155,7 +155,20 @@ analyzable PE in `artifacts/` with metadata only.
    and sourcing the module/export list automatically instead of
    from the caller.
 4. End-to-end test against packed fixtures; `auto_unpack` tool
-   exposed with the structured result above.
+   exposed with the structured result above. **In progress:**
+   `auto_unpack.py` + the `auto_unpack` tool chain milestones 1-3
+   into one call (rank transitions, dump, carve, rebuild imports
+   when a module export list is supplied) and return one stage
+   verdict (`no_transition` / `dump_failed` / `dumped_no_carve` /
+   `carved_rebuild_skipped` / `carved_rebuild_refused` / `rebuilt`),
+   the transition evidence, per-candidate outcomes and the best
+   image (rebuilt preferred) with a suggested entry RVA from the
+   candidate OEP; unit-tested end to end against a fake backend
+   serving a synthetic PE with planted resolved IAT slots
+   (`tests/test_auto_unpack.py`). Remaining is the real packed
+   fixture run on the Windows host (with item 1 milestone 3)
+   proving a Ghidra-loadable result, and sourcing the module/export
+   list automatically.
 
 ## 3. Behavior report aggregation layer
 

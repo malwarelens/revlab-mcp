@@ -158,7 +158,7 @@ Regenerate it any time with:
 | `RELAB_INBOX_DIR` | — | Sample drop directory bulk-registered by `scan_inbox`. Unset → `scan_inbox` reports "not configured". |
 | `RELAB_AUDIT_LOG` | `<artifacts>/audit.jsonl` | Audit log location. |
 
-## Tools (50)
+## Tools (51)
 
 **Samples** — `register_sample` (from a host-local path; metadata only),
 `list_samples`, `get_sample_info`, `scan_inbox` (bulk-register every
@@ -224,7 +224,14 @@ against the loaded-module export list become a real import directory
 in an appended section, rebuilt image → `artifacts/rebuilt/`;
 isolated/ambiguous/unresolved pointers are reported, never guessed,
 and no candidates or no header slack is a structured refusal
-carrying the scan).
+carrying the scan), `auto_unpack` (the closed loop in one call:
+transition ranking → dump → carve → import rebuild when a module
+export list is supplied, ending in one stage verdict —
+`no_transition` / `dump_failed` / `dumped_no_carve` /
+`carved_rebuild_skipped` / `carved_rebuild_refused` / `rebuilt` —
+plus the best image as metadata with a suggested entry RVA from the
+candidate OEP; without `modules` it still dumps and carves and names
+the missing input).
 
 **Sessions** — `session_create`, `session_list`, `session_get`,
 `session_note`, `session_close`, `compose_session_report` (renders a
@@ -260,6 +267,7 @@ frida_scripts/       bundled instrumentation (api_monitor.js,
 ghidra_scripts/      bundled Ghidra export script (export_analysis.py)
 unpack.py            pe-sieve runner, memory dumps, PE carver
 import_rebuild.py    IAT scan + import-directory reconstruction for dumps
+auto_unpack.py       closed loop: transitions -> dump -> carve -> rebuild
 vendor/              triage.py + YARA rules (from malware-triage-toolkit)
 docs/BRIDGE.md       the x64dbg bridge HTTP contract
 docs/ROADMAP.md      capability roadmap (validation, unpacking,
@@ -289,7 +297,9 @@ python3 -m venv .venv
   `tests/test_unpack_dump_transitions.py` (candidate-OEP ranking,
   overlap de-duplication, dump truncation, dump+carve through a fake
   backend, structured no-candidate / partial-failure results),
-  `tests/test_debug_sessions.py`,
+  `tests/test_auto_unpack.py` (closed-loop stage verdicts: rebuilt,
+  rebuild skipped/refused, no transition, dump failure, headerless
+  dump), `tests/test_debug_sessions.py`,
   `tests/test_analysis_session_validation.py`) cover config enforcement (including
   the non-loopback token rule), the sample store (including
   path-traversal resistance), session persistence, state-file
@@ -313,7 +323,7 @@ python3 -m venv .venv
   instead of erroring after the launch).
 * **End-to-end test** (`tests/test_e2e.py`) starts the mock bridge
   and the real server, connects with a real MCP client, asserts the
-  full tool list (all 50 tools), and drives: auth refusal (401),
+  full tool list (all 51 tools), and drives: auth refusal (401),
   sample registration, static triage through the vendored `triage.py`
   subprocess, `capa_analyze` against a fake capa executable
   (`tests/fake_capa.py`), the full debugger flow over the mock
