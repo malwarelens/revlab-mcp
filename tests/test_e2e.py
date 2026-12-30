@@ -47,7 +47,8 @@ EXPECTED_TOOLS = {
     "frida_resume", "frida_load_script", "frida_load_api_monitor",
     "frida_load_crypto_monitor", "frida_load_process_network",
     "frida_load_memory_write_monitor", "frida_unpack_transitions",
-    "frida_get_events", "frida_events_digest", "frida_stop",
+    "frida_get_events", "frida_events_digest", "frida_behavior_summary",
+    "frida_stop",
     "pe_sieve_scan", "dump_memory_region", "carve_pe_from_dump",
     "unpack_dump_transitions", "rebuild_pe_imports", "auto_unpack",
     "session_create", "session_list", "session_get", "session_note",
@@ -230,6 +231,10 @@ async def _exercise(base_url: str, pe_path: Path, artifacts: Path) -> None:
                                      frida_session="frida-1")
             assert transitions["ok"] is False
             assert transitions["configured"] is False
+            behavior = await call("frida_behavior_summary",
+                                  frida_session="frida-1")
+            assert behavior["ok"] is False
+            assert behavior["configured"] is False
 
             # -- platform health -------------------------------------------
             health = await call("lab_health")

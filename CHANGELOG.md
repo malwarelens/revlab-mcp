@@ -8,6 +8,31 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Behavior report aggregation, first stage** (roadmap item 3,
+  milestones 1–2) — Frida events no longer stop at per-API counts.
+  The new pure module `behavior.py` normalises buffered envelopes
+  and flat fixtures to one schema (`index`/`ts`/`api`/`args`/`tid`,
+  malformed entries counted as skipped) and aggregates them into
+  evidence-backed behavior chains, exposed as the
+  `frida_behavior_summary` tool: persistence (registry Run/Winlogon
+  value sets, Startup-folder file writes, schtasks/sc/reg-add
+  command lines) and process injection (remote alloc/write/thread
+  stages on one foreign handle). Every chain carries its ATT&CK
+  technique, confidence, targets, first/last timestamps, the
+  supporting event indices and a basis sentence naming how the
+  events were correlated. `api_monitor.js` now reports the key
+  handle a registry open/create returns (plus a new `RegOpenKeyExW`
+  hook) and the process handle an `OpenProcess` returns, so value
+  sets tie to their key exactly and injection stages resolve to a
+  pid; handle-less older recordings fall back to same-thread
+  sequence at medium confidence. No chain without evidence: opening
+  a Run key without setting a value, a read-only Startup open, a
+  single injection stage, self-handle stages and stages split
+  across handles all yield nothing, and a benign stream returns an
+  empty chain list. Pinned by `tests/test_behavior.py`; network/
+  beacon and credential-access chains (milestone 3) and report
+  integration (milestone 4) remain. Tool count: 51 -> 52.
+
 - **Auto-unpacking closed loop** (roadmap item 2, milestone 4,
   first stage) — the three unpacking stages no longer need agent
   choreography. The new `auto_unpack.py` chains transition

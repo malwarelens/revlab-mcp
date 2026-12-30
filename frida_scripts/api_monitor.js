@@ -48,6 +48,38 @@ function hook(moduleName, exportName, onEnter) {
   } catch (e) { /* export not present -- skip */ }
 }
 
+/* Entry+exit variant for calls whose *result* is the correlation
+ * key the behavior aggregator needs: the key handle a registry
+ * open/create returns (so a later RegSetValueExW ties to its key
+ * exactly, not by thread sequence) and the process handle an
+ * OpenProcess returns (so injection stages tie to a pid). */
+function hookCallbacks(moduleName, exportName, callbacks) {
+  try {
+    var addr = Module.findExportByName(moduleName, exportName);
+    if (addr === null) return;
+    Interceptor.attach(addr, {
+      onEnter: function (args) {
+        try {
+          if (callbacks.onEnter) callbacks.onEnter.call(this, args);
+        } catch (e) { /* never break the target */ }
+      },
+      onLeave: function (retval) {
+        try {
+          if (callbacks.onLeave) callbacks.onLeave.call(this, retval);
+        } catch (e) { /* never break the target */ }
+      }
+    });
+  } catch (e) { /* export not present -- skip */ }
+}
+
+function readHandle(ptr) {
+  try {
+    if (ptr.isNull()) return null;
+    var handle = ptr.readPointer();
+    return handle.isNull() ? null : handle.toString();
+  } catch (e) { return null; }
+}
+
 /* ---- file system ---- */
 hook('kernel32.dll', 'CreateFileW', function (args) {
   emit('CreateFileW', { path: safeUtf16(args[0]), access: args[1].toString() });
@@ -63,11 +95,35 @@ hook('ntdll.dll', 'NtCreateFile', function (args) {
 });
 
 /* ---- registry ---- */
-hook('advapi32.dll', 'RegCreateKeyExW', function (args) {
-  emit('RegCreateKeyExW', { subkey: safeUtf16(args[1]) });
+/* LSTATUS RegCreateKeyExW(HKEY, LPCWSTR subkey, ..., PHKEY phkResult
+ * at args[7], ...): emit on success with the returned key handle. */
+hookCallbacks('advapi32.dll', 'RegCreateKeyExW', {
+  onEnter: function (args) {
+    this.subkey = safeUtf16(args[1]);
+    this.phkResult = args[7];
+  },
+  onLeave: function (retval) {
+    if (retval.toInt32() !== 0) return; /* ERROR_SUCCESS only */
+    emit.call(this, 'RegCreateKeyExW',
+              { subkey: this.subkey, key_handle: readHandle(this.phkResult) });
+  }
+});
+/* LSTATUS RegOpenKeyExW(HKEY, LPCWSTR subkey, DWORD, REGSAM,
+ * PHKEY phkResult at args[4]). */
+hookCallbacks('advapi32.dll', 'RegOpenKeyExW', {
+  onEnter: function (args) {
+    this.subkey = safeUtf16(args[1]);
+    this.phkResult = args[4];
+  },
+  onLeave: function (retval) {
+    if (retval.toInt32() !== 0) return;
+    emit.call(this, 'RegOpenKeyExW',
+              { subkey: this.subkey, key_handle: readHandle(this.phkResult) });
+  }
 });
 hook('advapi32.dll', 'RegSetValueExW', function (args) {
-  emit('RegSetValueExW', { value_name: safeUtf16(args[1]), type: args[3].toInt32(),
+  emit('RegSetValueExW', { key_handle: args[0].toString(),
+                           value_name: safeUtf16(args[1]), type: args[3].toInt32(),
                            size: args[5].toInt32() });
 });
 hook('advapi32.dll', 'RegDeleteValueW', function (args) {
@@ -90,8 +146,20 @@ hook('kernel32.dll', 'CreateRemoteThread', function (args) {
 hook('kernel32.dll', 'CreateProcessW', function (args) {
   emit('CreateProcessW', { application: safeUtf16(args[0]), cmdline: safeUtf16(args[1]) });
 });
-hook('kernel32.dll', 'OpenProcess', function (args) {
-  emit('OpenProcess', { access: args[0].toString(), pid: args[2].toInt32() });
+/* HANDLE OpenProcess(DWORD access, BOOL, DWORD pid): emit on
+ * success with the returned handle so injection stages on that
+ * handle resolve to this pid. */
+hookCallbacks('kernel32.dll', 'OpenProcess', {
+  onEnter: function (args) {
+    this.access = args[0].toString();
+    this.pid = args[2].toInt32();
+  },
+  onLeave: function (retval) {
+    if (retval.isNull()) return;
+    emit.call(this, 'OpenProcess',
+              { access: this.access, pid: this.pid,
+                handle: retval.toString() });
+  }
 });
 
 /* ---- memory ---- */

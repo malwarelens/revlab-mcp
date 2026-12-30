@@ -174,10 +174,14 @@ analyzable PE in `artifacts/` with metadata only.
 
 **Where we are.** Frida events are buffered, persisted to
 `artifacts/frida/<session>.jsonl`, and summarised as per-API
-counts (`frida_events_digest`). That is a pile of events, not a
-behavior report: an agent still has to reconstruct "it persisted
-via a Run key, injected into explorer.exe, then beaconed" from
-raw calls.
+counts (`frida_events_digest`). Milestones 1-2 have landed:
+`behavior.py` normalises events to one schema and aggregates
+persistence and process-injection chains with evidence indices
+(the `frida_behavior_summary` tool; `api_monitor.js` reports the
+registry/process handles the correlation needs). What is still
+missing is the rest of the sentence -- "then beaconed" (network
+chains, milestone 3) -- and the chains' place in the session
+report (milestone 4).
 
 **Goal.** An aggregation layer that turns an event stream into
 named behavior chains — persistence, process injection, C2
@@ -203,13 +207,25 @@ ATT&CK/MBC grouping capa results already use.
 
 **Milestones.**
 
-1. Event normalisation schema (process, API, arguments of
-   interest, timestamp) shared by the bundled Frida scripts.
-2. Rule-based chain detectors for persistence and injection,
-   tested on fixtures.
+1. ~~Event normalisation schema (process, API, arguments of
+   interest, timestamp) shared by the bundled Frida scripts.~~
+   **Done:** `behavior.normalize_events` (buffered envelope or
+   flat fixture -> `index`/`ts`/`api`/`args`/`tid`, malformed
+   entries counted as skipped); `api_monitor.js` now also reports
+   registry key handles and the `OpenProcess` return handle.
+2. ~~Rule-based chain detectors for persistence and injection,
+   tested on fixtures.~~ **Done:** `behavior.aggregate_behavior`
+   + the `frida_behavior_summary` tool -- Run/Winlogon value sets
+   (handle-correlated at high confidence, same-thread sequence
+   fallback at medium), Startup-folder writes, schtasks/sc/reg-add
+   command lines, and remote alloc/write/thread injection stages
+   grouped by foreign handle (full ordered sequence high, two
+   ordered stages medium, single/self/split-handle stages no
+   chain), pinned by `tests/test_behavior.py`.
 3. Network chain detection (DNS/HTTP(S) destinations, beacon
-   interval analysis).
-4. Report integration + `frida_behavior_summary` tool.
+   interval analysis). **Next.**
+4. Report integration (the `frida_behavior_summary` tool half of
+   this milestone landed with milestone 2).
 
 ## 4. Static analysis depth
 

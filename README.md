@@ -158,7 +158,7 @@ Regenerate it any time with:
 | `RELAB_INBOX_DIR` | — | Sample drop directory bulk-registered by `scan_inbox`. Unset → `scan_inbox` reports "not configured". |
 | `RELAB_AUDIT_LOG` | `<artifacts>/audit.jsonl` | Audit log location. |
 
-## Tools (51)
+## Tools (52)
 
 **Samples** — `register_sample` (from a host-local path; metadata only),
 `list_samples`, `get_sample_info`, `scan_inbox` (bulk-register every
@@ -199,7 +199,14 @@ CreateProcess, WinINet/WinHTTP requests, DNS queries),
 VirtualAlloc[Ex] / NtAllocateVirtualMemory, WriteProcessMemory /
 NtWriteVirtualMemory, VirtualProtect[Ex] / NtProtectVirtualMemory),
 `frida_get_events`, `frida_events_digest` (per-API counts + latest
-events), `frida_unpack_transitions` (write->execute transitions in
+events), `frida_behavior_summary` (behavior chains aggregated from
+the session's events: persistence — registry Run/Winlogon value
+sets correlated to their key open by handle, Startup-folder writes,
+schtasks/sc/reg-add command lines — and process injection — remote
+alloc/write/thread stages on one foreign handle, resolved to a pid
+when the OpenProcess return was captured — each with confidence,
+ATT&CK technique, targets, timestamps and supporting event indices;
+no chain without evidence), `frida_unpack_transitions` (write->execute transitions in
 the session's events: written ranges made executable at high
 confidence, alloc(RW)->protect(RX) packer shapes at medium,
 unattributed executable protects / RWX allocations at low, each
@@ -268,6 +275,7 @@ ghidra_scripts/      bundled Ghidra export script (export_analysis.py)
 unpack.py            pe-sieve runner, memory dumps, PE carver
 import_rebuild.py    IAT scan + import-directory reconstruction for dumps
 auto_unpack.py       closed loop: transitions -> dump -> carve -> rebuild
+behavior.py          Frida event normalisation + behavior chains
 vendor/              triage.py + YARA rules (from malware-triage-toolkit)
 docs/BRIDGE.md       the x64dbg bridge HTTP contract
 docs/ROADMAP.md      capability roadmap (validation, unpacking,
@@ -299,7 +307,11 @@ python3 -m venv .venv
   backend, structured no-candidate / partial-failure results),
   `tests/test_auto_unpack.py` (closed-loop stage verdicts: rebuilt,
   rebuild skipped/refused, no transition, dump failure, headerless
-  dump), `tests/test_debug_sessions.py`,
+  dump), `tests/test_behavior.py` (behavior-chain aggregation:
+  handle- vs sequence-correlated Run-key persistence, Startup-folder
+  write/read split, command-line persistence, injection stage
+  ordering, self-handle and split-handle guards),
+  `tests/test_debug_sessions.py`,
   `tests/test_analysis_session_validation.py`) cover config enforcement (including
   the non-loopback token rule), the sample store (including
   path-traversal resistance), session persistence, state-file
@@ -323,7 +335,7 @@ python3 -m venv .venv
   instead of erroring after the launch).
 * **End-to-end test** (`tests/test_e2e.py`) starts the mock bridge
   and the real server, connects with a real MCP client, asserts the
-  full tool list (all 51 tools), and drives: auth refusal (401),
+  full tool list (all 52 tools), and drives: auth refusal (401),
   sample registration, static triage through the vendored `triage.py`
   subprocess, `capa_analyze` against a fake capa executable
   (`tests/fake_capa.py`), the full debugger flow over the mock

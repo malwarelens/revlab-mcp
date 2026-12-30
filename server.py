@@ -25,6 +25,7 @@ import httpx
 from mcp.server.fastmcp import FastMCP
 
 import auto_unpack as auto_unpack_mod
+import behavior as behavior_mod
 import capa_tools
 import ghidra_tools
 import import_rebuild as import_rebuild_mod
@@ -635,6 +636,25 @@ def build_server(cfg: Config) -> FastMCP:
         name plus the most recent events. Events are also persisted to
         artifacts/frida/<session>.jsonl as they arrive."""
         return frida_mgr.events_digest(frida_session, recent)
+
+    @mcp.tool()
+    @audit
+    def frida_behavior_summary(frida_session: str) -> dict:
+        """Aggregate a Frida session's buffered events into behavior
+        chains: persistence (registry Run/Winlogon value sets,
+        Startup-folder writes, schtasks/sc/reg-add command lines)
+        and process injection (remote alloc/write/thread stages on
+        one foreign handle), each with confidence, ATT&CK technique,
+        targets, timestamps and supporting event indices. Load
+        api_monitor.js first. No chain without evidence: a benign
+        or empty stream returns an empty chain list."""
+        # 5000 is the per-session ring-buffer cap (frida_tools
+        # MAX_EVENTS): analyse everything still buffered.
+        result = frida_mgr.get_events(frida_session, limit=5000)
+        if not result.get("ok"):
+            return result
+        summary = behavior_mod.aggregate_behavior(result["events"])
+        return {"frida_session": frida_session, **summary}
 
     @mcp.tool()
     @audit
