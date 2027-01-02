@@ -172,23 +172,116 @@ hook('kernel32.dll', 'LoadLibraryW', function (args) {
 });
 
 /* ---- networking ---- */
+/* Connection/request handles are the correlation keys the behavior
+ * aggregator's network detector needs: a request open names its
+ * connection handle and returns a request handle, a send names its
+ * request handle, so verb/path/timing tie to the host exactly
+ * instead of by thread sequence. Emit on leave so the returned
+ * handle is known; a null handle means the call failed, which is
+ * still an observed attempt. */
 hook('wininet.dll', 'InternetOpenW', function (args) {
   emit('InternetOpenW', { agent: safeUtf16(args[0]) });
 });
-hook('wininet.dll', 'InternetConnectW', function (args) {
-  emit('InternetConnectW', { host: safeUtf16(args[1]), port: args[2].toInt32() });
+hookCallbacks('wininet.dll', 'InternetConnectW', {
+  onEnter: function (args) {
+    this.host = safeUtf16(args[1]);
+    this.port = args[2].toInt32();
+  },
+  onLeave: function (retval) {
+    emit.call(this, 'InternetConnectW',
+              { host: this.host, port: this.port,
+                handle: retval.isNull() ? null : retval.toString() });
+  }
 });
-hook('winhttp.dll', 'WinHttpConnect', function (args) {
-  emit('WinHttpConnect', { host: safeUtf16(args[1]), port: args[2].toInt32() });
+hookCallbacks('wininet.dll', 'HttpOpenRequestW', {
+  onEnter: function (args) {
+    this.connectHandle = args[0].toString();
+    this.verb = safeUtf16(args[1]);
+    this.object = safeUtf16(args[2]);
+  },
+  onLeave: function (retval) {
+    emit.call(this, 'HttpOpenRequestW',
+              { connect_handle: this.connectHandle, verb: this.verb,
+                object: this.object,
+                request_handle: retval.isNull() ? null : retval.toString() });
+  }
 });
-hook('winhttp.dll', 'WinHttpOpenRequest', function (args) {
-  emit('WinHttpOpenRequest', { verb: safeUtf16(args[1]), object: safeUtf16(args[2]) });
+hook('wininet.dll', 'HttpSendRequestW', function (args) {
+  emit('HttpSendRequestW', { request_handle: args[0].toString(),
+                             headers_len: args[2].toInt32(),
+                             body_len: args[4].toInt32() });
 });
+hook('wininet.dll', 'InternetOpenUrlW', function (args) {
+  emit('InternetOpenUrlW', { url: safeUtf16(args[1]) });
+});
+hookCallbacks('winhttp.dll', 'WinHttpConnect', {
+  onEnter: function (args) {
+    this.host = safeUtf16(args[1]);
+    this.port = args[2].toInt32();
+  },
+  onLeave: function (retval) {
+    emit.call(this, 'WinHttpConnect',
+              { host: this.host, port: this.port,
+                handle: retval.isNull() ? null : retval.toString() });
+  }
+});
+hookCallbacks('winhttp.dll', 'WinHttpOpenRequest', {
+  onEnter: function (args) {
+    this.connectHandle = args[0].toString();
+    this.verb = safeUtf16(args[1]);
+    this.object = safeUtf16(args[2]);
+  },
+  onLeave: function (retval) {
+    emit.call(this, 'WinHttpOpenRequest',
+              { connect_handle: this.connectHandle, verb: this.verb,
+                object: this.object,
+                request_handle: retval.isNull() ? null : retval.toString() });
+  }
+});
+hook('winhttp.dll', 'WinHttpSendRequest', function (args) {
+  emit('WinHttpSendRequest', { request_handle: args[0].toString(),
+                               body_len: args[4].toInt32(),
+                               total_len: args[5].toInt32() });
+});
+/* Decode the sockaddr a socket connect targets (AF_INET /
+ * AF_INET6); without it a connect event names no destination. */
+function decodeSockaddr(ptr) {
+  try {
+    if (ptr.isNull()) return {};
+    var family = ptr.readU16();
+    var port = (ptr.add(2).readU8() << 8) | ptr.add(3).readU8();
+    if (family === 2) { /* AF_INET */
+      return { family: family, port: port,
+               host: [4, 5, 6, 7].map(function (o) {
+                 return ptr.add(o).readU8();
+               }).join('.') };
+    }
+    if (family === 23) { /* AF_INET6 */
+      var groups = [];
+      for (var i = 0; i < 8; i++) {
+        groups.push(((ptr.add(8 + i * 2).readU8() << 8) |
+                     ptr.add(9 + i * 2).readU8()).toString(16));
+      }
+      return { family: family, port: port, host: groups.join(':') };
+    }
+    return { family: family };
+  } catch (e) { return {}; }
+}
 hook('ws2_32.dll', 'connect', function (args) {
-  emit('connect', { socket: args[0].toString() });
+  var dest = decodeSockaddr(args[1]);
+  emit('connect', { socket: args[0].toString(), host: dest.host || null,
+                    port: dest.port || null, family: dest.family || null });
 });
 hook('ws2_32.dll', 'send', function (args) {
   emit('send', { socket: args[0].toString(), length: args[2].toInt32() });
+});
+hook('ws2_32.dll', 'getaddrinfo', function (args) {
+  emit('getaddrinfo', { node: safeUtf8(args[0]),
+                        service: safeUtf8(args[1]) });
+});
+hook('dnsapi.dll', 'DnsQuery_W', function (args) {
+  emit('DnsQuery_W', { name: safeUtf16(args[0]),
+                       type: args[1].toInt32() });
 });
 
 /* ---- crypto ---- */

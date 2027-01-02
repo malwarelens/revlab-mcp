@@ -8,6 +8,33 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Network destination and beacon chains** (roadmap item 3,
+  milestone 3) — the behavior aggregator now answers "then it
+  beaconed". DNS resolutions, WinINet/WinHTTP connects,
+  sockaddr-decoded socket connects and HTTP request open/send
+  events group into one `network` chain per (host, port)
+  destination (DNS-only labelled as resolution only, T1071.004;
+  HTTP destinations T1071.001), correlated by the
+  connection/request handles both monitors now report, with the
+  same-thread sequence fallback at medium confidence for
+  handle-less recordings; loopback destinations and requests that
+  name no destination yield nothing. Repeated contacts carry
+  interval statistics (count, mean, median, min/max, stdev,
+  jitter CV) computed over one contact tier only — request sends,
+  else opens, else connects — so an open+send pair is one contact;
+  at least four contacts with jitter CV ≤ 0.30 supersede the plain
+  destination chain with a `c2_communication` possible-beaconing
+  chain (high at ≥5 contacts and CV ≤ 0.15), while irregular or
+  too-few contacts keep the statistics and make no beacon claim.
+  `api_monitor.js` and `process_network.js` report
+  connection/request handles, decode `connect` sockaddrs
+  (AF_INET/AF_INET6) and hook `InternetOpenUrlW`; `api_monitor.js`
+  also gained `getaddrinfo`/`DnsQuery_W` hooks. Contact success is
+  not verified by the entry/completion hooks and every basis says
+  so. Pinned by `tests/test_behavior.py`; report integration
+  (milestone 4) and credential-access chains remain. Tool count
+  unchanged: 52.
+
 - **Behavior report aggregation, first stage** (roadmap item 3,
   milestones 1–2) — Frida events no longer stop at per-API counts.
   The new pure module `behavior.py` normalises buffered envelopes

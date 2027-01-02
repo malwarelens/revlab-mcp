@@ -174,14 +174,14 @@ analyzable PE in `artifacts/` with metadata only.
 
 **Where we are.** Frida events are buffered, persisted to
 `artifacts/frida/<session>.jsonl`, and summarised as per-API
-counts (`frida_events_digest`). Milestones 1-2 have landed:
+counts (`frida_events_digest`). Milestones 1-3 have landed:
 `behavior.py` normalises events to one schema and aggregates
-persistence and process-injection chains with evidence indices
-(the `frida_behavior_summary` tool; `api_monitor.js` reports the
-registry/process handles the correlation needs). What is still
-missing is the rest of the sentence -- "then beaconed" (network
-chains, milestone 3) -- and the chains' place in the session
-report (milestone 4).
+persistence, process-injection and network/beacon chains with
+evidence indices (the `frida_behavior_summary` tool; the monitors
+report the registry/process/connection/request handles the
+correlation needs). What is still missing is the chains' place in
+the session report (milestone 4) and credential-access chains,
+which no milestone has scheduled yet.
 
 **Goal.** An aggregation layer that turns an event stream into
 named behavior chains — persistence, process injection, C2
@@ -222,10 +222,25 @@ ATT&CK/MBC grouping capa results already use.
    grouped by foreign handle (full ordered sequence high, two
    ordered stages medium, single/self/split-handle stages no
    chain), pinned by `tests/test_behavior.py`.
-3. Network chain detection (DNS/HTTP(S) destinations, beacon
-   interval analysis). **Next.**
+3. ~~Network chain detection (DNS/HTTP(S) destinations, beacon
+   interval analysis).~~ **Done:** destinations group DNS
+   resolutions, WinINet/WinHTTP connects, sockaddr-decoded socket
+   connects and HTTP request open/send events by (host, port),
+   correlated by connection/request handle (same-thread sequence
+   fallback at medium for handle-less recordings; loopback and
+   destination-less requests yield nothing). Contact timing uses
+   one tier (sends, else opens, else connects) so an open+send
+   pair is one contact; interval statistics (mean/median/min/max/
+   stdev/jitter CV) are always reported for repeated contacts,
+   and at least four contacts with jitter CV <= 0.30 become a
+   `c2_communication` possible-beaconing chain superseding the
+   plain destination chain. `api_monitor.js` and
+   `process_network.js` now report connection/request handles,
+   decode connect sockaddrs, and hook `InternetOpenUrlW`
+   (`api_monitor.js` also gained DNS hooks). Pinned by
+   `tests/test_behavior.py`.
 4. Report integration (the `frida_behavior_summary` tool half of
-   this milestone landed with milestone 2).
+   this milestone landed with milestone 2). **Next.**
 
 ## 4. Static analysis depth
 

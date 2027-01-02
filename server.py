@@ -642,12 +642,17 @@ def build_server(cfg: Config) -> FastMCP:
     def frida_behavior_summary(frida_session: str) -> dict:
         """Aggregate a Frida session's buffered events into behavior
         chains: persistence (registry Run/Winlogon value sets,
-        Startup-folder writes, schtasks/sc/reg-add command lines)
-        and process injection (remote alloc/write/thread stages on
-        one foreign handle), each with confidence, ATT&CK technique,
-        targets, timestamps and supporting event indices. Load
-        api_monitor.js first. No chain without evidence: a benign
-        or empty stream returns an empty chain list."""
+        Startup-folder writes, schtasks/sc/reg-add command lines),
+        process injection (remote alloc/write/thread stages on one
+        foreign handle), and network destinations (DNS resolutions,
+        connects and HTTP requests correlated by connection/request
+        handle, with beacon interval statistics -- mean, jitter CV
+        -- and a possible-C2-beaconing chain when at least four
+        contacts are regularly spaced), each with confidence,
+        ATT&CK technique, targets, timestamps and supporting event
+        indices. Load api_monitor.js or process_network.js first.
+        No chain without evidence: a benign or empty stream returns
+        an empty chain list."""
         # 5000 is the per-session ring-buffer cap (frida_tools
         # MAX_EVENTS): analyse everything still buffered.
         result = frida_mgr.get_events(frida_session, limit=5000)

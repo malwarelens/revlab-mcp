@@ -202,11 +202,15 @@ NtWriteVirtualMemory, VirtualProtect[Ex] / NtProtectVirtualMemory),
 events), `frida_behavior_summary` (behavior chains aggregated from
 the session's events: persistence — registry Run/Winlogon value
 sets correlated to their key open by handle, Startup-folder writes,
-schtasks/sc/reg-add command lines — and process injection — remote
+schtasks/sc/reg-add command lines — process injection — remote
 alloc/write/thread stages on one foreign handle, resolved to a pid
-when the OpenProcess return was captured — each with confidence,
-ATT&CK technique, targets, timestamps and supporting event indices;
-no chain without evidence), `frida_unpack_transitions` (write->execute transitions in
+when the OpenProcess return was captured — and network destinations
+— DNS resolutions, connects and HTTP requests correlated by
+connection/request handle, with beacon interval statistics and a
+possible-C2-beaconing chain when at least four contacts to one
+destination are regularly spaced — each with confidence, ATT&CK
+technique, targets, timestamps and supporting event indices; no
+chain without evidence), `frida_unpack_transitions` (write->execute transitions in
 the session's events: written ranges made executable at high
 confidence, alloc(RW)->protect(RX) packer shapes at medium,
 unattributed executable protects / RWX allocations at low, each

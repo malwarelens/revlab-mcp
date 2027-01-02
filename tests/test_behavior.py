@@ -1,5 +1,5 @@
 """Tests for the behavior aggregation layer (behavior.py, roadmap
-item 3 milestones 1-2) and the api_monitor handle fields it
+item 3 milestones 1-3) and the monitor handle fields it
 correlates on.
 
 Fixtures are recorded-event shapes: buffered envelopes as
@@ -276,3 +276,185 @@ def test_api_monitor_reports_correlation_handles():
     assert source.count("key_handle") >= 3
     # OpenProcess reports the returned process handle next to the pid.
     assert "handle: retval.toString()" in source
+
+
+# -- network destinations / beaconing (milestone 3) ---------------------------
+
+def _ts(seconds):
+    return f"2026-12-30T00:{seconds // 60:02d}:{seconds % 60:02d}+00:00"
+
+
+def _http_contact(host, at, verb="POST", path="/gate", handle="0xc1",
+                  request="0xd1", port=443):
+    """One connect -> request open -> send triple, handle-correlated."""
+    return [
+        _event("WinHttpConnect", {"host": host, "port": port,
+                                  "handle": handle}, ts=_ts(at)),
+        _event("WinHttpOpenRequest",
+               {"connect_handle": handle, "verb": verb, "object": path,
+                "request_handle": request}, ts=_ts(at)),
+        _event("WinHttpSendRequest", {"request_handle": request,
+                                      "body_len": 128}, ts=_ts(at)),
+    ]
+
+
+def test_network_destination_correlated_by_handle_is_high():
+    result = aggregate_behavior(
+        [_event("getaddrinfo", {"node": "C2.Example.", "service": "https"},
+                ts=_ts(0))]
+        + _http_contact("c2.example", 1))
+    assert result["chain_count"] == 1
+    chain = result["chains"][0]
+    assert chain["category"] == "network"
+    assert chain["technique"] == "T1071.001"
+    assert chain["confidence"] == "high"
+    assert chain["evidence_event_indices"] == [0, 1, 2, 3]
+    targets = chain["targets"]
+    assert targets["destination"] == "c2.example:443"
+    assert targets["dns_resolution_count"] == 1
+    assert targets["verbs"] == ["POST"]
+    assert targets["request_paths"] == ["/gate"]
+    assert targets["correlation"] == "handle"
+    assert result["by_category"] == {"network": 1}
+
+
+def test_network_sequence_fallback_and_wrong_thread():
+    # Handle-less older recording: same-thread request joins the
+    # destination at medium confidence with the basis named...
+    result = aggregate_behavior([
+        _event("InternetConnectW", {"host": "files.example", "port": 80},
+               tid=3, ts=_ts(0)),
+        _event("HttpOpenRequestW", {"verb": "GET", "object": "/a.bin"},
+               tid=3, ts=_ts(1)),
+    ])
+    assert result["chain_count"] == 1
+    chain = result["chains"][0]
+    assert chain["confidence"] == "medium"
+    assert chain["targets"]["correlation"] == "sequence"
+    assert chain["targets"]["request_paths"] == ["/a.bin"]
+    assert "sequential" in chain["basis"]
+
+    # ...but a request on another thread names no destination and
+    # must not inherit this one.
+    result = aggregate_behavior([
+        _event("InternetConnectW", {"host": "files.example", "port": 80},
+               tid=3, ts=_ts(0)),
+        _event("HttpOpenRequestW", {"verb": "GET", "object": "/a.bin"},
+               tid=4, ts=_ts(1)),
+    ])
+    assert result["chain_count"] == 1
+    assert result["chains"][0]["targets"]["request_paths"] == []
+    assert result["chains"][0]["evidence_event_indices"] == [0]
+
+
+def test_dns_only_loopback_and_destinationless_request():
+    dns = aggregate_behavior([
+        _event("DnsQuery_W", {"name": "update.example", "type": 1},
+               ts=_ts(0))])
+    assert dns["chain_count"] == 1
+    chain = dns["chains"][0]
+    assert chain["technique"] == "T1071.004"
+    assert chain["confidence"] == "medium"
+    assert "DNS resolution" in chain["title"]
+
+    for events in (
+            [_event("connect", {"socket": "0x10", "host": "127.0.0.1",
+                                "port": 4444}, ts=_ts(0))],
+            [_event("getaddrinfo", {"node": "localhost"}, ts=_ts(0))],
+            [_event("WinHttpOpenRequest",
+                    {"verb": "GET", "object": "/gate"}, ts=_ts(0))],
+            [_event("connect", {"socket": "0x10"}, ts=_ts(0))]):
+        assert aggregate_behavior(events)["chain_count"] == 0, events
+
+
+def test_regular_beacon_is_c2_chain_with_interval_stats():
+    events = []
+    for i, at in enumerate((0, 60, 120, 180, 240)):
+        events += _http_contact("c2.example", at,
+                                handle=f"0xc{i}", request=f"0xd{i}")
+    result = aggregate_behavior(events)
+    # The beacon chain supersedes the plain destination chain.
+    assert result["chain_count"] == 1
+    chain = result["chains"][0]
+    assert chain["category"] == "c2_communication"
+    assert chain["technique"] == "T1071.001"
+    assert chain["confidence"] == "high"
+    targets = chain["targets"]
+    assert targets["contact_count"] == 5
+    assert targets["contact_basis"] == "request sends"
+    stats = targets["interval_seconds"]
+    assert stats["interval_count"] == 4
+    assert stats["mean_seconds"] == 60.0
+    assert stats["median_seconds"] == 60.0
+    assert stats["jitter_cv"] == 0.0
+    assert "not proof of C2" in chain["basis"]
+
+
+def test_jittered_beacon_still_qualifies():
+    events = []
+    for i, at in enumerate((0, 55, 120, 178, 240)):
+        events += _http_contact("c2.example", at,
+                                handle=f"0xc{i}", request=f"0xd{i}")
+    result = aggregate_behavior(events)
+    assert result["chain_count"] == 1
+    chain = result["chains"][0]
+    assert chain["category"] == "c2_communication"
+    stats = chain["targets"]["interval_seconds"]
+    assert stats["mean_seconds"] == 60.0
+    assert 0 < stats["jitter_cv"] <= 0.15
+    assert stats["min_seconds"] == 55.0
+    assert stats["max_seconds"] == 65.0
+
+
+def test_irregular_or_too_few_contacts_are_not_beaconing():
+    irregular = []
+    for i, at in enumerate((0, 5, 125, 135, 435)):
+        irregular += _http_contact("cdn.example", at,
+                                   handle=f"0xc{i}", request=f"0xd{i}")
+    result = aggregate_behavior(irregular)
+    assert result["chain_count"] == 1
+    chain = result["chains"][0]
+    assert chain["category"] == "network"
+    assert chain["targets"]["interval_seconds"]["jitter_cv"] > 0.3
+    assert "do not meet the beacon regularity bar" in chain["basis"]
+
+    # Three perfectly regular contacts: stats reported, no claim --
+    # two intervals cannot establish a cadence.
+    few = []
+    for i, at in enumerate((0, 60, 120)):
+        few += _http_contact("cdn.example", at,
+                             handle=f"0xc{i}", request=f"0xd{i}")
+    result = aggregate_behavior(few)
+    assert result["chain_count"] == 1
+    assert result["chains"][0]["category"] == "network"
+    assert result["chains"][0]["targets"]["contact_count"] == 3
+
+
+def test_socket_connect_and_url_open_destinations():
+    result = aggregate_behavior([
+        _event("connect", {"socket": "0x10", "host": "203.0.113.7",
+                           "port": 4444, "family": 2}, ts=_ts(0)),
+        _event("InternetOpenUrlW",
+               {"url": "https://dl.example/payload.bin?x=1"}, ts=_ts(1)),
+    ])
+    assert result["chain_count"] == 2
+    by_host = {c["targets"]["host"]: c for c in result["chains"]}
+    assert by_host["203.0.113.7"]["targets"]["destination"] == \
+        "203.0.113.7:4444"
+    assert by_host["203.0.113.7"]["technique"] == "T1071"
+    assert by_host["dl.example"]["targets"]["port"] == 443
+    assert by_host["dl.example"]["targets"]["request_paths"] == \
+        ["/payload.bin"]
+    assert by_host["dl.example"]["confidence"] == "high"
+
+
+def test_monitors_report_network_correlation_fields():
+    for script in ("api_monitor.js", "process_network.js"):
+        source = (BASE_DIR / "frida_scripts" / script).read_text(
+            encoding="utf-8")
+        # Connect/request handles the aggregator correlates on, and
+        # sockaddr decoding so a socket connect names its target.
+        assert "connect_handle" in source, script
+        assert "request_handle" in source, script
+        assert "decodeSockaddr" in source, script
+        assert "InternetOpenUrlW" in source, script

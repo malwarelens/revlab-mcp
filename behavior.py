@@ -11,9 +11,11 @@ behavior chains an analyst can agree or disagree with:
   (``{ts, type, payload: {api, args, tid}}``) or a flat fixture
   (``{ts, api, args, tid}``). Malformed entries are counted as
   skipped, never guessed at.
-* :func:`aggregate_behavior` runs the milestone-2 chain detectors
-  -- persistence and process injection -- over the normalised
-  stream. Every chain carries the concrete evidence event indices
+* :func:`aggregate_behavior` runs the milestone-2/3 chain
+  detectors -- persistence, process injection, and network
+  destinations with beacon-interval analysis -- over the
+  normalised stream. Every chain carries the concrete evidence
+  event indices
   (positions in the caller's original list), first/last
   timestamps, the targets the events name, and a basis sentence
   saying *how* the events were correlated. No chain without
@@ -29,14 +31,22 @@ handle a registry open/create returned and the process handle an
 its key exactly (high confidence). Events recorded before that --
 or by scripts that do not carry handles -- fall back to the most
 recent key opened on the same thread, which is reported as medium
-confidence with the weaker basis named. Network/beacon and
-credential-access chains are roadmap milestone 3 and deliberately
-not half-built here.
+confidence with the weaker basis named. The network detector
+(milestone 3) follows the same rule: request events tie to their
+destination by the connection/request handle the monitors now
+report, older handle-less recordings fall back to same-thread
+sequence, and a beacon claim needs at least four contacts whose
+intervals are actually regular -- the interval statistics are
+reported either way so the analyst can disagree. Credential-access
+chains are not built yet.
 """
 
 from __future__ import annotations
 
 import re
+import statistics
+from datetime import datetime, timezone
+from urllib.parse import urlsplit
 
 # Handles that mean "this process" (GetCurrentProcess() pseudo-handle
 # in its 32/64-bit spellings) or no handle at all. Cross-process
@@ -447,6 +457,350 @@ def _detect_injection(records: list[dict]) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
+# Network destination / beacon detector (milestone 3)
+# ---------------------------------------------------------------------------
+
+_DNS_APIS = {"getaddrinfo", "GetAddrInfoW", "GetAddrInfoA",
+             "DnsQuery_W", "DnsQuery_A", "gethostbyname"}
+_HOST_CONNECT_APIS = {"InternetConnectW", "InternetConnectA",
+                      "WinHttpConnect"}
+_REQUEST_OPEN_APIS = {"HttpOpenRequestW", "HttpOpenRequestA",
+                      "WinHttpOpenRequest"}
+_REQUEST_SEND_APIS = {"HttpSendRequestW", "HttpSendRequestA",
+                      "WinHttpSendRequest"}
+_URL_OPEN_APIS = {"InternetOpenUrlW", "InternetOpenUrlA"}
+_SERVICE_PORTS = {"http": 80, "https": 443, "dns": 53, "domain": 53}
+_HTTP_PORTS = {80, 443, 8080, 8443}
+# A beacon claim needs repeated contacts at a plausibly periodic
+# cadence. Four contacts (three intervals) is the floor; jitter is
+# the coefficient of variation of the intervals, so a nominal 60 s
+# beacon with +-20% sleep jitter (CV ~0.12) qualifies while human /
+# burst traffic (CV well above 0.3) does not.
+_BEACON_MIN_CONTACTS = 4
+_BEACON_MAX_CV = 0.30
+_BEACON_HIGH_CV = 0.15
+_BEACON_MIN_MEAN_SECONDS = 1.0
+
+
+def _normalise_host(value) -> str | None:
+    """Canonical destination host, or None for unreadable/loopback.
+
+    Loopback and the unspecified address are the sample talking to
+    itself or binding, not a network destination worth a chain.
+    """
+    if not isinstance(value, str):
+        return None
+    host = value.strip().strip("[]").rstrip(".").lower()
+    if not host or host in ("<unreadable>", "null", "none",
+                            "localhost", "::1", "0.0.0.0", "::"):
+        return None
+    if host.startswith("127."):
+        return None
+    return host
+
+
+def _valid_port(value) -> int | None:
+    port = _arg_int({"port": value}, "port")
+    return port if port is not None and 1 <= port <= 65535 else None
+
+
+def _parse_ts(value) -> float | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.timestamp()
+
+
+def _interval_stats(timestamps: list[float]) -> dict | None:
+    """Interval statistics over contact timestamps, or None when
+    fewer than two contacts carry a parseable timestamp."""
+    ordered = sorted(timestamps)
+    intervals = [b - a for a, b in zip(ordered, ordered[1:])]
+    if not intervals:
+        return None
+    mean = statistics.fmean(intervals)
+    stdev = statistics.pstdev(intervals) if len(intervals) > 1 else 0.0
+    return {
+        "interval_count": len(intervals),
+        "mean_seconds": round(mean, 3),
+        "median_seconds": round(statistics.median(intervals), 3),
+        "min_seconds": round(min(intervals), 3),
+        "max_seconds": round(max(intervals), 3),
+        "stdev_seconds": round(stdev, 3),
+        "jitter_cv": round(stdev / mean, 4) if mean > 0 else None,
+    }
+
+
+def _detect_network(records: list[dict]) -> list[dict]:
+    """Network destinations, with beacon analysis per destination.
+
+    Events group by (host, port): DNS resolutions, host connects
+    (WinINet/WinHTTP), socket connects with a decoded sockaddr, and
+    HTTP request open/send events correlated to their destination
+    by connection/request handle (exact) or, for handle-less older
+    recordings, by same-thread sequence (medium, basis named). A
+    request that names no destination and correlates to none yields
+    nothing -- there is no target to report.
+
+    Contact timing for beacon analysis uses one tier only -- request
+    sends if any, else request opens, else connects -- so an
+    open+send pair is one contact, not two. Regular repeated
+    contacts become a ``c2_communication`` chain carrying the
+    interval statistics; anything else is a plain ``network``
+    destination chain (DNS-only included, labelled as resolution
+    only). The monitors hook entry (connect/request) or completion
+    of the call, so success of the contact is not verified.
+    """
+    groups: dict[tuple, dict] = {}
+    group_order: list[tuple] = []
+    connect_handle_group: dict[str, tuple] = {}
+    request_handle_group: dict[str, tuple] = {}
+    last_connect_by_tid: dict[int | None, tuple] = {}
+    last_request_by_tid: dict[int | None, tuple] = {}
+    pending_dns: list[dict] = []
+
+    def group_for(host: str, port: int | None) -> tuple:
+        key = (host, port)
+        if key not in groups:
+            # A port-less event for a host that already has exactly
+            # one destination joins it instead of splitting.
+            if port is None:
+                same_host = [k for k in group_order if k[0] == host]
+                if len(same_host) == 1:
+                    return same_host[0]
+            groups[key] = {
+                "host": host, "port": port, "evidence": [],
+                "dns": [], "connects": [], "opens": [], "sends": [],
+                "verbs": [], "paths": [], "exact": False,
+                "sequence": False,
+            }
+            group_order.append(key)
+        return key
+
+    def note_request(group: dict, record: dict) -> None:
+        verb = _arg_str(record["args"], "verb", "method")
+        if verb and verb.upper() not in group["verbs"]:
+            group["verbs"].append(verb.upper())
+        path = _arg_str(record["args"], "object", "path", "url")
+        if path and path not in group["paths"] \
+                and len(group["paths"]) < 20:
+            group["paths"].append(path)
+
+    for record in records:
+        api, args = record["api"], record["args"]
+        if api in _DNS_APIS:
+            host = _normalise_host(_arg_str(
+                args, "node", "name", "host", "hostname"))
+            if host:
+                service = _arg_str(args, "service")
+                port = _valid_port(service) if service else None
+                if port is None and service:
+                    port = _SERVICE_PORTS.get(service.lower())
+                pending_dns.append({"record": record, "host": host,
+                                    "port": port})
+            continue
+
+        if api in _HOST_CONNECT_APIS or api == "connect":
+            host = _normalise_host(_arg_str(
+                args, "host", "ip", "address", "destination"))
+            if not host:
+                continue  # old connect recordings carry no sockaddr
+            port = _valid_port(args.get("port"))
+            key = group_for(host, port)
+            group = groups[key]
+            group["evidence"].append(record)
+            group["connects"].append(record)
+            handle = _handle_key(args.get(
+                "handle", args.get("connect_handle")))
+            if handle:
+                connect_handle_group[handle] = key
+            last_connect_by_tid[record["tid"]] = key
+            continue
+
+        if api in _URL_OPEN_APIS:
+            url = _arg_str(args, "url")
+            if not url:
+                continue
+            try:
+                parts = urlsplit(url)
+                host = _normalise_host(parts.hostname)
+                port = _valid_port(parts.port)
+            except ValueError:
+                continue
+            if not host:
+                continue
+            if port is None:
+                port = _SERVICE_PORTS.get(parts.scheme.lower())
+            key = group_for(host, port)
+            group = groups[key]
+            group["evidence"].append(record)
+            group["sends"].append(record)
+            group["exact"] = True
+            if parts.path and parts.path not in group["paths"]:
+                group["paths"].append(parts.path)
+            continue
+
+        if api in _REQUEST_OPEN_APIS:
+            key = None
+            handle = _handle_key(args.get(
+                "connect_handle", args.get("connection_handle")))
+            if handle and handle in connect_handle_group:
+                key = connect_handle_group[handle]
+                exact = True
+            elif not handle and record["tid"] in last_connect_by_tid:
+                key = last_connect_by_tid[record["tid"]]
+                exact = False
+            if key is None:
+                continue  # no destination named or correlated
+            group = groups[key]
+            group["evidence"].append(record)
+            group["opens"].append(record)
+            group["exact"] = group["exact"] or exact
+            group["sequence"] = group["sequence"] or not exact
+            note_request(group, record)
+            request_handle = _handle_key(args.get(
+                "request_handle", args.get("handle")))
+            if request_handle:
+                request_handle_group[request_handle] = key
+            last_request_by_tid[record["tid"]] = key
+            continue
+
+        if api in _REQUEST_SEND_APIS:
+            key = None
+            handle = _handle_key(args.get(
+                "request_handle", args.get("handle")))
+            if handle and handle in request_handle_group:
+                key = request_handle_group[handle]
+                exact = True
+            elif not handle and record["tid"] in last_request_by_tid:
+                key = last_request_by_tid[record["tid"]]
+                exact = False
+            if key is None:
+                continue
+            group = groups[key]
+            group["evidence"].append(record)
+            group["sends"].append(record)
+            group["exact"] = group["exact"] or exact
+            group["sequence"] = group["sequence"] or not exact
+            continue
+
+    # DNS attaches after the fact: a resolution usually precedes the
+    # connect it feeds, and the port is often only on the connect.
+    for item in pending_dns:
+        host, port = item["host"], item["port"]
+        same_host = [k for k in group_order if k[0] == host]
+        if (host, port) in groups:
+            key = (host, port)
+        elif len(same_host) == 1:
+            key = same_host[0]
+        elif same_host and port is None:
+            key = same_host[0]
+        else:
+            key = group_for(host, port)
+        group = groups[key]
+        group["evidence"].append(item["record"])
+        group["dns"].append(item["record"])
+
+    out = []
+    for key in group_order:
+        group = groups[key]
+        host, port = group["host"], group["port"]
+        destination = f"{host}:{port}" if port else host
+        if group["sends"]:
+            contacts, contact_basis = group["sends"], "request sends"
+        elif group["opens"]:
+            contacts, contact_basis = group["opens"], "request opens"
+        else:
+            contacts, contact_basis = group["connects"], "connects"
+        stats = _interval_stats(
+            [ts for ts in (_parse_ts(r["ts"]) for r in contacts)
+             if ts is not None])
+        httpish = bool(group["opens"] or group["sends"]) \
+            or port in _HTTP_PORTS
+        targets = {
+            "host": host,
+            "port": port,
+            "destination": destination,
+            "dns_resolution_count": len(group["dns"]),
+            "connect_count": len(group["connects"]),
+            "request_open_count": len(group["opens"]),
+            "request_send_count": len(group["sends"]),
+            "verbs": group["verbs"],
+            "request_paths": group["paths"],
+            "contact_count": len(contacts),
+            "contact_basis": contact_basis,
+            "interval_seconds": stats,
+            "correlation": ("handle" if group["exact"] else
+                            "sequence" if group["sequence"] else
+                            "direct"),
+        }
+        beacon = (
+            len(contacts) >= _BEACON_MIN_CONTACTS
+            and stats is not None
+            and stats["interval_count"] >= _BEACON_MIN_CONTACTS - 1
+            and stats["mean_seconds"] >= _BEACON_MIN_MEAN_SECONDS
+            and stats["jitter_cv"] is not None
+            and stats["jitter_cv"] <= _BEACON_MAX_CV)
+        if beacon:
+            high = len(contacts) >= 5 \
+                and stats["jitter_cv"] <= _BEACON_HIGH_CV
+            out.append(_chain(
+                "c2_communication",
+                "T1071.001" if httpish else "T1071",
+                f"Possible C2 beaconing to {destination}",
+                "high" if high else "medium",
+                group["evidence"], targets,
+                f"{len(contacts)} {contact_basis} to one destination "
+                f"at a mean interval of {stats['mean_seconds']}s "
+                f"with jitter CV {stats['jitter_cv']} (stdev "
+                f"{stats['stdev_seconds']}s over "
+                f"{stats['interval_count']} intervals); regular "
+                "cadence is a beacon candidate for analyst review, "
+                "not proof of C2, and contact success is not "
+                "verified by the entry/completion hooks"))
+            continue
+        dns_only = bool(group["dns"]) and not (
+            group["connects"] or group["opens"] or group["sends"])
+        if dns_only:
+            title = f"DNS resolution observed: {host}"
+            technique = "T1071.004"
+            confidence = "medium"
+            basis = ("name resolution observed with no connect or "
+                     "request to the resolved name in the buffered "
+                     "stream; resolution success is not verified")
+        else:
+            title = f"Network destination observed: {destination}"
+            technique = "T1071.001" if httpish else "T1071"
+            confidence = "high" if (
+                group["exact"]
+                or (group["dns"] and group["connects"])) else "medium"
+            basis = (
+                "request events correlated to the destination by "
+                "connection/request handle" if group["exact"] else
+                "request events followed the connect on the same "
+                "thread; the recording carries no connection "
+                "handle, so the pairing is sequential, not exact"
+                if group["sequence"] else
+                "connect/DNS events name the destination directly")
+            basis += ("; contact success is not verified by the "
+                      "entry/completion hooks")
+            if stats is not None and len(contacts) >= 3:
+                basis += (f"; {len(contacts)} {contact_basis} at a "
+                          f"mean interval of "
+                          f"{stats['mean_seconds']}s with jitter CV "
+                          f"{stats['jitter_cv']} do not meet the "
+                          "beacon regularity bar")
+        out.append(_chain("network", technique, title, confidence,
+                          group["evidence"], targets, basis))
+    return out
+
+
+# ---------------------------------------------------------------------------
 # Aggregation entry point
 # ---------------------------------------------------------------------------
 
@@ -464,6 +818,7 @@ def aggregate_behavior(events) -> dict:
         + _detect_startup_folder(records)
         + _detect_command_persistence(records)
         + _detect_injection(records)
+        + _detect_network(records)
     )
     chains.sort(key=lambda c: c["evidence_event_indices"][0]
                 if c["evidence_event_indices"] else 0)
@@ -481,7 +836,8 @@ def aggregate_behavior(events) -> dict:
         "by_category": by_category,
         "chains": chains,
         "note": "chains are evidence-backed candidates for analyst "
-                "review, not a verdict; network/beacon and "
-                "credential-access aggregation are not built yet "
-                "(roadmap item 3, milestone 3)",
+                "review, not a verdict; credential-access "
+                "aggregation is not built yet, and network contact "
+                "success is not verified by the entry/completion "
+                "hooks",
     }
